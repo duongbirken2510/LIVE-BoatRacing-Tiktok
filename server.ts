@@ -1,45 +1,123 @@
 /**
- * Server trung tâm của Ghe Ngo 34 Tỉnh (LIVE-DUAGHE — Phiên bản nâng cấp Duong Birken).
+ * Server trung tâm của LIVE-BOAT RACING TIKTOK v2.1 (Phát triển & Nâng cấp: Duong Birken — https://duongbirken.deta.vn).
  *
- * - Kết nối phòng live TikTok (tiktok-live-connector 2.x, proto v3) + tự kết nối lại cả ngày
- * - Nhúng trực tiếp AI Voice VieNeu-TTS v3 Turbo (ONNX INT8, 25 giọng Việt + "Adam bựa") qua stdio pipe
- * - Dự phòng 3 tầng: VieNeu-TTS -> Microsoft Edge TTS (NamMinh / HoaiMy, chống crash timeout) -> Google TTS
- * - Bảng vàng Tỉnh Hôm Nay + Bảng vàng Tỉnh Tuần (data/bang-vang.json) & Cấp bậc Thủy Thủ Trọn Đời (data/tay-cheo.json)
- * - Tự lùi cổng nếu cổng 3010 đang bận + fallback Vite an toàn trên mọi máy Windows
+ * - Kết nối phòng LIVE TikTok (tiktok-live-connector 2.1.0, cờ Free-Tier chống lỗi Euler Business & UserOffline ảo) + tự kết nối lại 24/7
+ * - Nhúng trực tiếp AI Voice VieNeu-TTS v3 Turbo (ONNX INT8, 25 giọng Việt + "Adam bựa") qua stdio pipe + vá chuẩn WAV 44-byte header cho WebAudio
+ * - Dự phòng đa tầng song ngữ (VI / EN): VieNeu-TTS -> Microsoft Edge Neural TTS <-> Google TTS (tw-ob / gtx) + SSD Disk Cache (data/tts-disk-cache/)
+ * - Bộ nhớ đệm Avatar Bất Tử (data/avatar-cache/<sha1(pathname)>.img) sống qua 48h hết hạn chữ ký TikTok + tự làm mới khách quen
+ * - System Tray Guardian v2 (/api/system/tray-ping) + 1-Click In-App Hot-Patch OTA (/api/app/version & /api/app/self-update)
  */
 import express from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import os from 'os';
 import http from 'http';
-import { spawn, type ChildProcessByStdio } from 'child_process';
+import crypto from 'crypto';
+import { spawn, execSync, type ChildProcessByStdio } from 'child_process';
 import type { Readable, Writable } from 'stream';
 import { fileURLToPath } from 'url';
 import { TikTokLiveConnection, WebcastEvent, ControlEvent } from 'tiktok-live-connector';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
+import {
+  extractTikTokAvatarUrl,
+  extractTikTokGiftMeta,
+  extractTikTokLikeCounts,
+  extractTikTokNickname,
+  extractTikTokRawAvatarUrl,
+  extractTikTokUserId,
+  extractTikTokViewerCount,
+  isAllowedTikTokAvatarHost,
+} from './src/live/tiktokUserExtractor.js';
+import { sanitizeViewerNickname } from './src/live/bannedWords.js';
+import { isSyntheticTestAccount } from './src/live/names.js';
 
 dotenv.config();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
+export const APP_CODE = 'live-boat-racing';
+export const APP_VERSION = '2.1.0';
 const BASE_PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3010;
 let actualPort = BASE_PORT;
 
 const TTS_VOICE_M = process.env.TTS_VOICE || 'vi-VN-NamMinhNeural';
 const TTS_VOICE_F = process.env.TTS_VOICE_F || 'vi-VN-HoaiMyNeural';
+const TTS_VOICE_EN_M = 'en-US-GuyNeural';
+const TTS_VOICE_EN_F = 'en-US-JennyNeural';
 const TTS_PITCH = process.env.TTS_PITCH || '-4%';
 
-// Chặn DNS rebinding: chỉ nhận truy cập từ máy cục bộ
-const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', 'lvh.me']);
-const hostOk = (h?: string) => !!h && LOCAL_HOSTS.has(h.replace(/:\d+$/, '').toLowerCase());
+// Chặn DNS rebinding: chỉ nhận truy cập từ máy cục bộ (localhost / 127.0.0.1 / lvh.me / *.lvh.me)
+const hostOk = (h?: string) => {
+  if (!h) return false;
+  const clean = h.replace(/:\d+$/, '').toLowerCase();
+  return clean === 'localhost' || clean === '127.0.0.1' || clean === 'lvh.me' || clean.endsWith('.lvh.me');
+};
+
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  if (!hostOk(req.headers.host) || (origin && !hostOk(origin.replace(/^https?:\/\//, '')))) return res.status(403).end();
+  if (!hostOk(req.headers.host) || (origin && !hostOk(origin.replace(/^https?:\/\//, '')))) {
+    return res.status(403).end();
+  }
   next();
 });
 
 app.use(express.json({ limit: '1mb' }));
-app.use('/assets', express.static(path.join(__dirname, 'public', 'assets')));
+
+function resolveStaticFile(relPath: string): string | null {
+  for (const base of [__dirname, process.cwd()]) {
+    const candidate = path.join(base, relPath);
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+    } catch {}
+  }
+  return null;
+}
+
+app.get('/favicon.ico', (_req, res) => {
+  const p =
+    resolveStaticFile(path.join('public', 'favicon.ico')) ||
+    resolveStaticFile(path.join('public', 'assets', 'app-icon.ico')) ||
+    resolveStaticFile(path.join('dist', 'favicon.ico'));
+  if (!p) return res.status(204).end();
+  res.setHeader('Content-Type', 'image/x-icon');
+  res.send(fs.readFileSync(p));
+});
+
+app.get('/assets/:file', (req, res, next) => {
+  const safeName = path.basename(String(req.params.file || ''));
+  const p =
+    resolveStaticFile(path.join('public', 'assets', safeName)) ||
+    resolveStaticFile(path.join('dist', 'assets', safeName));
+  if (!p) return next();
+  const ext = path.extname(p).toLowerCase();
+  const mime =
+    ext === '.png'
+      ? 'image/png'
+      : ext === '.ico'
+        ? 'image/x-icon'
+        : ext === '.svg'
+          ? 'image/svg+xml'
+          : ext === '.webp'
+            ? 'image/webp'
+            : ext === '.jpg' || ext === '.jpeg'
+              ? 'image/jpeg'
+              : ext === '.js'
+                ? 'application/javascript; charset=utf-8'
+                : ext === '.css'
+                  ? 'text/css; charset=utf-8'
+                  : 'application/octet-stream';
+  res.setHeader('Content-Type', mime);
+  res.send(fs.readFileSync(p));
+});
+
+for (const base of [__dirname, process.cwd()]) {
+  const pubAssets = path.join(base, 'public', 'assets');
+  if (fs.existsSync(pubAssets)) {
+    app.use('/assets', express.static(pubAssets));
+    break;
+  }
+}
 
 // ---------- Cài đặt bền vững ----------
 export interface CaiDatServer {
@@ -48,6 +126,9 @@ export interface CaiDatServer {
   duaSec: number;
   anQua: boolean;
   choDoiGhe: boolean;
+  botSimEnabled: boolean;
+  wishVoiceEnabled: boolean;
+  liveLang: 'vi' | 'en';
   musicVol: number;
   sfxVol: number;
   mcVol: number;
@@ -62,11 +143,15 @@ interface SettingsFile {
   duaSec?: number;
   anQua?: boolean;
   choDoiGhe?: boolean;
+  botSimEnabled?: boolean;
+  wishVoiceEnabled?: boolean;
+  liveLang?: 'vi' | 'en';
   musicVol?: number;
   sfxVol?: number;
   mcVol?: number;
 }
 
+const DATA_DIR = path.join(__dirname, 'data');
 const SETTINGS_FILE = path.join(__dirname, 'settings.json');
 let wantUser = '';
 let lastRateControl: { action: string; text: string } | null = null;
@@ -103,12 +188,15 @@ const caiDat = (): CaiDatServer => ({
   duaSec: clampNum(settings.duaSec, 60, 360, 150),
   anQua: Boolean(settings.anQua ?? false),
   choDoiGhe: settings.choDoiGhe !== undefined ? Boolean(settings.choDoiGhe) : true,
+  botSimEnabled: Boolean(settings.botSimEnabled ?? false),
+  wishVoiceEnabled: settings.wishVoiceEnabled !== undefined ? Boolean(settings.wishVoiceEnabled) : true,
+  liveLang: settings.liveLang === 'en' ? 'en' : 'vi',
   musicVol: clampNum(settings.musicVol, 0, 100, 22),
   sfxVol: clampNum(settings.sfxVol, 0, 100, 35),
   mcVol: clampNum(settings.mcVol, 0, 100, 100),
 });
 
-// ---------- SSE ----------
+// ---------- SSE & System Tray Guardian v2 ----------
 interface LiveStats {
   isConnected: boolean;
   isConnecting: boolean;
@@ -117,6 +205,7 @@ interface LiveStats {
   viewerCount: number;
   totalLikes: number;
   port: number;
+  stages: number;
   error?: string;
 }
 
@@ -128,13 +217,24 @@ const emptyStats = (): LiveStats => ({
   viewerCount: 0,
   totalLikes: 0,
   port: actualPort,
+  stages: 0,
   error: '',
 });
 
 let liveStats = emptyStats();
 let sseClients: express.Response[] = [];
 let stageIds: string[] = [];
-const announceSpeaker = () => broadcast('speaker', { id: stageIds[stageIds.length - 1] ?? null, count: stageIds.length });
+let adminSseCount = 0;
+let lastAdminCloseSeq = 0;
+let adminCloseTimer: ReturnType<typeof setTimeout> | null = null;
+let isShuttingDownServer = false;
+
+const speakerInfo = () => ({ id: stageIds[stageIds.length - 1] ?? null, count: stageIds.length });
+const announceSpeaker = () => {
+  liveStats.stages = stageIds.length;
+  broadcast('speaker', speakerInfo());
+  broadcast('status', liveStats);
+};
 let activeConn: InstanceType<typeof TikTokLiveConnection> | null = null;
 
 function broadcast(eventType: string, data: unknown) {
@@ -148,12 +248,29 @@ function broadcast(eventType: string, data: unknown) {
   }
 }
 
+app.get('/api/system/tray-ping', (_req, res) => {
+  res.json({
+    ok: true,
+    port: actualPort,
+    version: APP_VERSION,
+    adminCount: adminSseCount,
+    stages: stageIds.length,
+    closeSeq: lastAdminCloseSeq,
+  });
+});
+
+app.post('/api/system/tray-ping', (_req, res) => {
+  lastAdminCloseSeq++;
+  res.json({ ok: true, closeSeq: lastAdminCloseSeq });
+});
+
 app.get('/api/tiktok/events', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
   liveStats.port = actualPort;
+  liveStats.stages = stageIds.length;
   res.write(`event: status\ndata: ${JSON.stringify(liveStats)}\n\n`);
   res.write(`event: caiDat\ndata: ${JSON.stringify(caiDat())}\n\n`);
   res.write(`event: vieneu\ndata: ${JSON.stringify(getVieneuStatus())}\n\n`);
@@ -166,7 +283,12 @@ app.get('/api/tiktok/events', (req, res) => {
     stageIds = [...stageIds.filter((x) => x !== stageId), stageId];
     announceSpeaker();
   } else {
-    res.write(`event: speaker\ndata: ${JSON.stringify({ id: stageIds[stageIds.length - 1] ?? null, count: stageIds.length })}\n\n`);
+    adminSseCount++;
+    if (adminCloseTimer) {
+      clearTimeout(adminCloseTimer);
+      adminCloseTimer = null;
+    }
+    res.write(`event: speaker\ndata: ${JSON.stringify(speakerInfo())}\n\n`);
   }
 
   const heartbeat = setInterval(() => {
@@ -183,35 +305,192 @@ app.get('/api/tiktok/events', (req, res) => {
     if (stageId) {
       stageIds = stageIds.filter((x) => x !== stageId);
       announceSpeaker();
+    } else {
+      adminSseCount = Math.max(0, adminSseCount - 1);
+      if (adminSseCount === 0 && !isShuttingDownServer) {
+        if (adminCloseTimer) clearTimeout(adminCloseTimer);
+        adminCloseTimer = setTimeout(() => {
+          if (adminSseCount === 0 && !isShuttingDownServer) {
+            lastAdminCloseSeq++;
+          }
+        }, 850);
+      }
     }
   });
 });
 
 app.get('/api/tiktok/status', (_req, res) => {
   liveStats.port = actualPort;
+  liveStats.stages = stageIds.length;
   res.json({ success: true, data: liveStats });
 });
 
-// ---------- Đọc dữ liệu TikTok (proto v3) ----------
-const userOf = (data: any) => data?.user?.displayId || data?.user?.uniqueId || data?.uniqueId || 'nguoi-xem';
-const nickOf = (data: any) => data?.user?.nickname || data?.nickname || data?.uniqueId || 'Bạn';
-const avatarOf = (data: any) => data?.user?.avatarThumb?.urlList?.[0] || '';
+// ---------- Immortal Persistent Avatar Disk Cache (data/avatar-cache/<sha1(pathname)>.img) ----------
+const AVATAR_CACHE_DIR = path.join(DATA_DIR, 'avatar-cache');
+try {
+  fs.mkdirSync(AVATAR_CACHE_DIR, { recursive: true });
+} catch {}
+
+const avatarRamCache = new Map<string, { buf: Buffer; mime: string; ts: number }>();
+
+function detectImageMime(buf: Buffer, fallback = 'image/jpeg'): string {
+  if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+    return 'image/webp';
+  }
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return 'image/png';
+  }
+  if (buf.length >= 6 && buf.toString('ascii', 0, 3) === 'GIF') {
+    return 'image/gif';
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  return fallback;
+}
+
+function avatarPathnameHash(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.pathname.toLowerCase().endsWith('.heic')) return null;
+    return crypto.createHash('sha1').update(parsed.pathname).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+let avatarPruneCounter = 0;
+function pruneAvatarDiskCacheIfNeeded() {
+  avatarPruneCounter++;
+  if (avatarPruneCounter % 80 !== 0) return;
+  try {
+    const files = fs
+      .readdirSync(AVATAR_CACHE_DIR)
+      .filter((f) => f.endsWith('.img'))
+      .map((name) => {
+        const full = path.join(AVATAR_CACHE_DIR, name);
+        return { full, mtimeMs: fs.statSync(full).mtimeMs };
+      });
+    if (files.length > 1200) {
+      files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      for (const old of files.slice(900)) {
+        try {
+          fs.unlinkSync(old.full);
+        } catch {}
+      }
+    }
+  } catch {}
+}
+
+async function resolveOrFetchAvatar(rawUrl: string): Promise<{ buf: Buffer; mime: string } | null> {
+  let targetUrl = rawUrl;
+  if (targetUrl.startsWith('/api/avatar-proxy')) {
+    try {
+      const q = new URL(targetUrl, 'http://localhost').searchParams.get('url') || '';
+      if (q) targetUrl = q;
+    } catch {}
+  }
+  if (!isAllowedTikTokAvatarHost(targetUrl)) return null;
+  const key = avatarPathnameHash(targetUrl);
+  if (!key) return null;
+
+  // 1. RAM LRU (0ms)
+  const ramHit = avatarRamCache.get(key);
+  if (ramHit) return { buf: ramHit.buf, mime: ramHit.mime };
+
+  // 2. Disk Cache (<1ms, sống bất tử ngay cả khi x-expires của TikTok hết hạn sau 48h!)
+  const diskPath = path.join(AVATAR_CACHE_DIR, `${key}.img`);
+  try {
+    if (fs.existsSync(diskPath)) {
+      const buf = fs.readFileSync(diskPath);
+      if (buf.length > 120) {
+        const mime = detectImageMime(buf);
+        avatarRamCache.set(key, { buf, mime, ts: Date.now() });
+        if (avatarRamCache.size > 260) avatarRamCache.delete(avatarRamCache.keys().next().value!);
+        return { buf, mime };
+      }
+    }
+  } catch {}
+
+  // 3. Upstream Fetch
+  try {
+    const upstream = await fetch(targetUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36',
+        Accept: 'image/webp,image/jpeg,image/png,*/*;q=0.5',
+        Referer: 'https://www.tiktok.com/',
+      },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!upstream.ok) return null;
+    const ct = upstream.headers.get('Content-Type') || 'image/jpeg';
+    if (!ct.startsWith('image/') || ct.includes('heic')) return null;
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    if (buf.length <= 120) return null;
+    const mime = detectImageMime(buf, ct.split(';')[0].trim());
+
+    avatarRamCache.set(key, { buf, mime, ts: Date.now() });
+    if (avatarRamCache.size > 260) avatarRamCache.delete(avatarRamCache.keys().next().value!);
+    try {
+      fs.writeFileSync(diskPath, buf);
+      pruneAvatarDiskCacheIfNeeded();
+    } catch {}
+    return { buf, mime };
+  } catch {
+    return null;
+  }
+}
+
+function warmAvatarUrlToDisk(urlOrProxy?: string) {
+  if (!urlOrProxy) return;
+  void resolveOrFetchAvatar(urlOrProxy).catch(() => {});
+}
+
+app.get('/api/avatar-proxy', async (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  const rawUrl = String(req.query.url || '').trim();
+  const found = await resolveOrFetchAvatar(rawUrl);
+  if (!found) return res.status(204).end();
+  res.setHeader('Content-Type', found.mime);
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  return res.send(found.buf);
+});
+
+// ---------- Đọc dữ liệu TikTok + Tự làm mới hồ sơ khách quen ----------
+const userOf = (data: any) => extractTikTokUserId(data);
+const nickOf = (data: any) => sanitizeViewerNickname(extractTikTokNickname(data, 'Tay chèo'), 'Tay chèo');
+const avatarOf = (data: any) => {
+  const raw = extractTikTokRawAvatarUrl(data);
+  if (raw && raw.toLowerCase().includes('.heic')) return '';
+  return extractTikTokAvatarUrl(data, true);
+};
 
 // ---------- Tự kết nối lại ----------
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectTries = 0;
 function scheduleReconnect(why: string) {
   if (!wantUser || reconnectTimer) return;
-  const delay = Math.min(120_000, 15_000 * 2 ** reconnectTries);
+  const delay = Math.min(60_000, 4_000 * 2 ** Math.min(4, reconnectTries));
   reconnectTries++;
-  console.log(`[TikTok] ${why}. Tự kết nối lại @${wantUser} sau ${delay / 1000} giây`);
-  liveStats = { ...liveStats, isConnected: false, isConnecting: false, port: actualPort, error: `${why}. Tự kết nối lại sau ${delay / 1000} giây` };
+  console.log(`[TikTok] ${why}. Tự kết nối lại @${wantUser} sau ${Math.round(delay / 1000)} giây`);
+  liveStats = {
+    ...liveStats,
+    isConnected: false,
+    isConnecting: false,
+    port: actualPort,
+    stages: stageIds.length,
+    error: `${why}. Tự kết nối lại sau ${Math.round(delay / 1000)} giây`,
+  };
   broadcast('status', liveStats);
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
-    connectTikTok(wantUser).catch((err) => scheduleReconnect(`Chưa kết nối lại được (${err instanceof Error ? err.message : err})`));
+    connectTikTok(wantUser).catch((err) =>
+      scheduleReconnect(`Chưa kết nối lại được (${err instanceof Error ? err.message : err})`)
+    );
   }, delay);
 }
+
 const stopReconnect = () => {
   if (reconnectTimer) clearTimeout(reconnectTimer);
   reconnectTimer = null;
@@ -219,7 +498,11 @@ const stopReconnect = () => {
 };
 
 app.post('/api/tiktok/connect', async (req, res) => {
-  const cleanUser = String(req.body?.username || '').replace(/^@/, '').trim();
+  const cleanUser = String(req.body?.username || '')
+    .replace('https://www.tiktok.com/', '')
+    .replace('/live', '')
+    .replace(/^@/, '')
+    .trim();
   if (!cleanUser) return res.status(400).json({ success: false, error: 'Chưa nhập username TikTok' });
   stopReconnect();
   wantUser = cleanUser;
@@ -247,17 +530,30 @@ async function connectTikTok(cleanUser: string) {
     activeConn = null;
   }
 
-  liveStats = { ...emptyStats(), isConnecting: true, username: cleanUser };
+  liveStats = { ...emptyStats(), isConnecting: true, username: cleanUser, stages: stageIds.length };
   broadcast('status', liveStats);
 
+  // Cờ chuẩn Free-Tier cho tiktok-live-connector 2.1.0:
+  // - enableExtendedGiftInfo: false (tránh gọi endpoint trả phí Euler Business)
+  // - fetchRoomInfoOnConnect: false (tránh lỗi UserOfflineError giả khi kênh đang LIVE)
+  // - processInitialData: false (tránh đọc lại comment cũ từ nhiều phút trước)
   const conn = new TikTokLiveConnection(cleanUser, {
-    processInitialData: true,
+    processInitialData: false,
+    fetchRoomInfoOnConnect: false,
     enableExtendedGiftInfo: false,
   });
 
   conn.on(ControlEvent.CONNECTED, (state: { roomId?: string }) => {
     console.log(`[TikTok] Đã kết nối @${cleanUser}, room ${state?.roomId}`);
-    liveStats = { ...liveStats, isConnected: true, isConnecting: false, roomId: state?.roomId || '', port: actualPort, error: '' };
+    liveStats = {
+      ...liveStats,
+      isConnected: true,
+      isConnecting: false,
+      roomId: state?.roomId || '',
+      port: actualPort,
+      stages: stageIds.length,
+      error: '',
+    };
     broadcast('status', liveStats);
     reconnectTries = 0;
   });
@@ -265,26 +561,37 @@ async function connectTikTok(cleanUser: string) {
   conn.on(ControlEvent.DISCONNECTED, () => {
     console.log(`[TikTok] Mất kết nối @${cleanUser}`);
     if (activeConn !== conn) return;
-    liveStats = { ...liveStats, isConnected: false, isConnecting: false, port: actualPort };
+    liveStats = { ...liveStats, isConnected: false, isConnecting: false, port: actualPort, stages: stageIds.length };
     broadcast('status', liveStats);
     scheduleReconnect('Mất kết nối TikTok');
   });
 
   conn.on(WebcastEvent.STREAM_END, () => {
     if (activeConn !== conn) return;
-    liveStats = { ...liveStats, isConnected: false, isConnecting: false, port: actualPort, error: 'Phiên live đã kết thúc' };
+    liveStats = {
+      ...liveStats,
+      isConnected: false,
+      isConnecting: false,
+      port: actualPort,
+      stages: stageIds.length,
+      error: 'Phiên live đã kết thúc',
+    };
     broadcast('status', liveStats);
     scheduleReconnect('Phiên live đã kết thúc');
   });
 
   conn.on(WebcastEvent.CHAT, (data: any) => {
     const rawCreate = Number(data?.common?.createTime) || 0;
-    const createTime = rawCreate > 0 && rawCreate < 1e11 ? rawCreate * 1000 : (rawCreate || Date.now());
+    const createTime = rawCreate > 0 && rawCreate < 1e11 ? rawCreate * 1000 : rawCreate || Date.now();
+    const username = userOf(data);
+    const nickname = nickOf(data);
+    const avatar = avatarOf(data);
+    refreshReturningRowerInRam(username, nickname, avatar);
     broadcast('chat', {
-      username: userOf(data),
-      nickname: nickOf(data),
-      comment: data?.content || data?.comment || '',
-      avatar: avatarOf(data),
+      username,
+      nickname,
+      comment: data?.comment ?? data?.content ?? '',
+      avatar,
       timestamp: Date.now(),
       createTime,
     });
@@ -293,52 +600,72 @@ async function connectTikTok(cleanUser: string) {
   const streakCounts = new Map<string, number>();
   conn.on(WebcastEvent.GIFT, (data: any) => {
     const username = userOf(data);
-    const giftId = data?.giftId || 0;
-    const key = `${username}_${giftId}`;
-    const total = data?.repeatCount || 1;
-    const delta = total - (streakCounts.get(key) || 0);
-    const isStreakable = (data?.gift?.type ?? data?.giftDetails?.giftType ?? data?.giftType) === 1;
-    if (isStreakable && !data?.repeatEnd) streakCounts.set(key, total);
+    const nickname = nickOf(data);
+    const avatar = avatarOf(data);
+    refreshReturningRowerInRam(username, nickname, avatar);
+    const meta = extractTikTokGiftMeta(data);
+    const key = `${username}_${meta.giftId}`;
+    const delta = meta.repeatCount - (streakCounts.get(key) || 0);
+    if (meta.isStreakable && !meta.repeatEnd) streakCounts.set(key, meta.repeatCount);
     else streakCounts.delete(key);
     if (delta <= 0) return;
 
     broadcast('gift', {
       username,
-      nickname: nickOf(data),
-      giftName: data?.gift?.name || data?.giftDetails?.giftName || data?.giftName || 'Quà',
-      giftId,
-      diamondCount: data?.gift?.diamondCount || data?.diamondCount || data?.giftDetails?.diamondCount || 1,
+      nickname,
+      giftName: meta.giftName,
+      giftId: meta.giftId,
+      diamondCount: meta.diamondCount,
       repeatCount: delta,
-      avatar: avatarOf(data),
+      avatar,
       timestamp: Date.now(),
     });
   });
 
   conn.on(WebcastEvent.MEMBER, (data: any) => {
-    broadcast('member', { username: userOf(data), nickname: nickOf(data), avatar: avatarOf(data), timestamp: Date.now() });
+    const username = userOf(data);
+    const nickname = nickOf(data);
+    const avatar = avatarOf(data);
+    refreshReturningRowerInRam(username, nickname, avatar);
+    broadcast('member', { username, nickname, avatar, timestamp: Date.now() });
   });
 
   conn.on(WebcastEvent.FOLLOW, (data: any) => {
-    broadcast('follow', { username: userOf(data), nickname: nickOf(data), avatar: avatarOf(data), timestamp: Date.now() });
+    const username = userOf(data);
+    const nickname = nickOf(data);
+    const avatar = avatarOf(data);
+    refreshReturningRowerInRam(username, nickname, avatar);
+    broadcast('follow', { username, nickname, avatar, timestamp: Date.now() });
   });
 
   conn.on(WebcastEvent.SHARE, (data: any) => {
-    broadcast('share', { username: userOf(data), nickname: nickOf(data), avatar: avatarOf(data), timestamp: Date.now() });
+    const username = userOf(data);
+    const nickname = nickOf(data);
+    const avatar = avatarOf(data);
+    refreshReturningRowerInRam(username, nickname, avatar);
+    broadcast('share', { username, nickname, avatar, timestamp: Date.now() });
   });
 
   conn.on(WebcastEvent.ROOM_USER, (data: any) => {
-    if (typeof data?.viewerCount === 'number') {
-      liveStats.viewerCount = data.viewerCount;
-      broadcast('roomUser', { viewerCount: data.viewerCount });
+    const viewerCount = extractTikTokViewerCount(data);
+    if (viewerCount !== null) {
+      liveStats.viewerCount = viewerCount;
+      broadcast('roomUser', { viewerCount });
     }
   });
 
   conn.on(WebcastEvent.LIKE, (data: any) => {
-    if (typeof data?.totalLikeCount === 'number') liveStats.totalLikes = data.totalLikeCount;
+    const { likeCount, totalLikes } = extractTikTokLikeCounts(data, liveStats.totalLikes);
+    liveStats.totalLikes = totalLikes;
+    const username = userOf(data);
+    const nickname = nickOf(data);
+    const avatar = avatarOf(data);
+    refreshReturningRowerInRam(username, nickname, avatar);
     broadcast('like', {
-      username: userOf(data),
-      nickname: nickOf(data),
-      likeCount: data?.likeCount || 1,
+      username,
+      nickname,
+      avatar,
+      likeCount,
       totalLikes: liveStats.totalLikes,
     });
   });
@@ -354,8 +681,6 @@ async function connectTikTok(cleanUser: string) {
 
   let connectTimer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const live = await conn.fetchIsLive().catch(() => true);
-    if (!live) throw new Error('TikTok báo tài khoản này CHƯA LIVE. Bấm Phát trực tiếp trong LIVE Studio trước rồi mới kết nối');
     return await Promise.race([
       conn.connect(),
       new Promise<never>((_, reject) => {
@@ -364,14 +689,12 @@ async function connectTikTok(cleanUser: string) {
     ]);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    liveStats = { ...liveStats, isConnected: false, isConnecting: false, port: actualPort, error: msg };
+    liveStats = { ...liveStats, isConnected: false, isConnecting: false, port: actualPort, stages: stageIds.length, error: msg };
     broadcast('status', liveStats);
     if (activeConn === conn) {
       try {
         conn.disconnect();
-      } catch {
-        // bỏ qua
-      }
+      } catch {}
       activeConn = null;
     }
     throw err;
@@ -386,29 +709,30 @@ app.post('/api/tiktok/disconnect', (_req, res) => {
   saveSettings({ tiktokUser: '' });
   try {
     activeConn?.disconnect();
-  } catch {
-    // bỏ qua
-  }
+  } catch {}
   activeConn = null;
-  liveStats = emptyStats();
+  liveStats = { ...emptyStats(), stages: stageIds.length };
   broadcast('status', liveStats);
   res.json({ success: true });
 });
 
-app.post('/api/shutdown', (_req, res) => {
+function handleGracefulShutdown(_req: express.Request, res: express.Response) {
+  isShuttingDownServer = true;
   stopReconnect();
   wantUser = '';
   try {
     activeConn?.disconnect();
-  } catch {
-    // bỏ qua
-  }
+  } catch {}
   res.json({ success: true });
   setTimeout(() => {
     cleanupWorker();
     process.exit(0);
-  }, 400);
-});
+  }, 350);
+}
+
+app.post('/api/shutdown', handleGracefulShutdown);
+app.post('/api/system/shutdown', handleGracefulShutdown);
+app.post('/api/server/shutdown', handleGracefulShutdown);
 
 // ---------- Lệnh điều khiển ----------
 const CONTROL_ACTIONS = ['speak', 'setRate', 'reset', 'setName', 'setVoice', 'custom'];
@@ -437,6 +761,9 @@ app.post('/api/test/emit', (req, res) => {
   const { type, data } = req.body || {};
   if (!TEST_EVENTS.includes(type)) return res.status(400).json({ success: false, error: 'Loại sự kiện không hợp lệ' });
   const event = { timestamp: Date.now(), avatar: '', ...(data || {}) };
+  if (typeof event.nickname === 'string') {
+    event.nickname = sanitizeViewerNickname(event.nickname, 'Tay chèo');
+  }
   if (type === 'like') {
     liveStats.totalLikes += Number(event.likeCount) || 1;
     event.totalLikes = liveStats.totalLikes;
@@ -458,6 +785,9 @@ app.post('/api/cai-dat', (req, res) => {
   if (b.duaSec !== undefined) patch.duaSec = clampNum(b.duaSec, 60, 360, 150);
   if (b.anQua !== undefined) patch.anQua = Boolean(b.anQua);
   if (b.choDoiGhe !== undefined) patch.choDoiGhe = Boolean(b.choDoiGhe);
+  if (b.botSimEnabled !== undefined) patch.botSimEnabled = Boolean(b.botSimEnabled);
+  if (b.wishVoiceEnabled !== undefined) patch.wishVoiceEnabled = Boolean(b.wishVoiceEnabled);
+  if (b.liveLang === 'vi' || b.liveLang === 'en') patch.liveLang = b.liveLang;
   if (b.musicVol !== undefined) patch.musicVol = clampNum(b.musicVol, 0, 100, 22);
   if (b.sfxVol !== undefined) patch.sfxVol = clampNum(b.sfxVol, 0, 100, 35);
   if (b.mcVol !== undefined) patch.mcVol = clampNum(b.mcVol, 0, 100, 100);
@@ -473,7 +803,7 @@ app.post('/api/game/state', (req, res) => {
 });
 
 // ---------- Bảng Vàng Tỉnh Hôm Nay + Tuần Này ----------
-const BANG_FILE = path.join(__dirname, 'data', 'bang-vang.json');
+const BANG_FILE = path.join(DATA_DIR, 'bang-vang.json');
 type BangVang = {
   ngay: string;
   thang: Record<string, number>;
@@ -481,11 +811,12 @@ type BangVang = {
   thangTuan: Record<string, number>;
 };
 
-const fmtYmd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const fmtYmd = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const homNay = (d = new Date()) => fmtYmd(d);
 const dauTuan = (d = new Date()) => {
   const c = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const day = c.getDay() || 7; // Thứ Hai = 1 ... Chủ Nhật = 7
+  const day = c.getDay() || 7;
   c.setDate(c.getDate() - (day - 1));
   return fmtYmd(c);
 };
@@ -522,10 +853,11 @@ app.post('/api/bang-vang', (req, res) => {
   res.json(b);
 });
 
-// ---------- Hồ sơ Cấp bậc Tay Chèo Trọn Đời (data/tay-cheo.json) ----------
-const TAY_CHEO_FILE = path.join(__dirname, 'data', 'tay-cheo.json');
+// ---------- Hồ sơ Cấp bậc Tay Chèo Trọn Đời + Immortal Avatar Pre-Warm (data/tay-cheo.json) ----------
+const TAY_CHEO_FILE = path.join(DATA_DIR, 'tay-cheo.json');
 export interface HoSoTayCheo {
   name: string;
+  avatar?: string;
   tinh: string;
   tongNhip: number;
   sacPhong: number;
@@ -538,6 +870,7 @@ try {
   tayCheoMap = {};
 }
 
+let tayCheoFlushTimer: ReturnType<typeof setTimeout> | null = null;
 function luuTayCheo() {
   try {
     const entries = Object.entries(tayCheoMap);
@@ -552,7 +885,58 @@ function luuTayCheo() {
   }
 }
 
-app.get('/api/tay-cheo', (_req, res) => res.json(tayCheoMap));
+function scheduleTayCheoDebouncedFlush() {
+  if (tayCheoFlushTimer) return;
+  tayCheoFlushTimer = setTimeout(() => {
+    tayCheoFlushTimer = null;
+    luuTayCheo();
+  }, 3500);
+}
+
+function refreshReturningRowerInRam(uid: string, nickname: string, avatar: string) {
+  if (!uid) return;
+  const existing = tayCheoMap[uid];
+  if (!existing) return;
+  let changed = false;
+  if (nickname && nickname !== 'Tay chèo' && nickname !== existing.name) {
+    existing.name = nickname.slice(0, 40);
+    changed = true;
+  }
+  if (avatar && avatar !== existing.avatar) {
+    existing.avatar = avatar;
+    warmAvatarUrlToDisk(avatar);
+    changed = true;
+  }
+  if (changed) {
+    existing.updatedAt = Date.now();
+    scheduleTayCheoDebouncedFlush();
+  }
+}
+
+function prewarmTopRowersAvatars() {
+  const top = Object.values(tayCheoMap)
+    .filter((x) => Boolean(x.avatar))
+    .sort((a, b) => b.tongNhip - a.tongNhip)
+    .slice(0, 60);
+  for (const r of top) {
+    warmAvatarUrlToDisk(r.avatar);
+  }
+}
+setTimeout(prewarmTopRowersAvatars, 1500);
+
+app.get('/api/tay-cheo', (_req, res) => {
+  const entries = Object.entries(tayCheoMap);
+  const hasReal = entries.some(([id, v]) => !isSyntheticTestAccount(id, v.name, v.avatar));
+  if (!hasReal) return res.json(tayCheoMap);
+  const filtered: Record<string, HoSoTayCheo> = {};
+  for (const [id, v] of entries) {
+    if (!isSyntheticTestAccount(id, v.name, v.avatar)) {
+      filtered[id] = v;
+    }
+  }
+  return res.json(filtered);
+});
+
 app.post('/api/tay-cheo', (req, res) => {
   const list = Array.isArray(req.body?.list) ? req.body.list : [];
   const mvpId = typeof req.body?.mvpId === 'string' ? req.body.mvpId : '';
@@ -561,9 +945,17 @@ app.post('/api/tay-cheo', (req, res) => {
     const id = typeof item?.id === 'string' ? item.id.slice(0, 60) : '';
     const nhip = Math.max(0, Math.round(Number(item?.nhip) || 0));
     if (!id || nhip <= 0) continue;
-    const prev = tayCheoMap[id] ?? { name: '', tinh: '', tongNhip: 0, sacPhong: 0, updatedAt: now };
+    const rawName = typeof item.name === 'string' ? item.name : '';
+    const rawAvatar = typeof item.avatar === 'string' ? item.avatar : '';
+    // Không lưu bot [AI] vào hồ sơ trọn đời nếu có người thật
+    if (rawName.startsWith('[AI]') || id.startsWith('ai_')) continue;
+    const prev = tayCheoMap[id] ?? { name: '', avatar: '', tinh: '', tongNhip: 0, sacPhong: 0, updatedAt: now };
+    const cleanName = rawName ? sanitizeViewerNickname(rawName, prev.name || 'Tay chèo') : prev.name;
+    const nextAvatar = rawAvatar || prev.avatar || '';
+    if (nextAvatar) warmAvatarUrlToDisk(nextAvatar);
     tayCheoMap[id] = {
-      name: typeof item.name === 'string' && item.name ? item.name.slice(0, 40) : prev.name,
+      name: cleanName.slice(0, 40),
+      avatar: nextAvatar,
       tinh: typeof item.tinh === 'string' && item.tinh ? item.tinh.slice(0, 40) : prev.tinh,
       tongNhip: prev.tongNhip + nhip,
       sacPhong: prev.sacPhong + (id === mvpId ? 1 : 0),
@@ -574,10 +966,71 @@ app.post('/api/tay-cheo', (req, res) => {
   res.json({ success: true });
 });
 
-// ---------- Giọng đọc: VieNeu-TTS (stdio worker) + Edge TTS + Google TTS ----------
+// ---------- SSD Persistent TTS Disk Cache (data/tts-disk-cache/<sha1>.mp3) ----------
+const TTS_DISK_CACHE_DIR = path.join(DATA_DIR, 'tts-disk-cache');
+try {
+  fs.mkdirSync(TTS_DISK_CACHE_DIR, { recursive: true });
+} catch {}
+
+let ttsPruneCounter = 0;
+function ttsDiskPathOf(cacheKey: string): string {
+  const hash = crypto.createHash('sha1').update(cacheKey).digest('hex');
+  return path.join(TTS_DISK_CACHE_DIR, `${hash}.mp3`);
+}
+
+function readTtsDiskCache(cacheKey: string): Buffer | null {
+  const fp = ttsDiskPathOf(cacheKey);
+  try {
+    if (fs.existsSync(fp)) {
+      const buf = fs.readFileSync(fp);
+      if (buf.length > 128 && buf[0] !== 0x3c) return buf;
+    }
+  } catch {}
+  return null;
+}
+
+function writeTtsDiskCache(cacheKey: string, buf: Buffer) {
+  if (buf.length <= 128 || buf[0] === 0x3c) return;
+  const fp = ttsDiskPathOf(cacheKey);
+  try {
+    fs.writeFileSync(fp, buf);
+    ttsPruneCounter++;
+    if (ttsPruneCounter % 100 === 0) {
+      const files = fs
+        .readdirSync(TTS_DISK_CACHE_DIR)
+        .filter((f) => f.endsWith('.mp3'))
+        .map((name) => {
+          const full = path.join(TTS_DISK_CACHE_DIR, name);
+          return { full, mtimeMs: fs.statSync(full).mtimeMs };
+        });
+      if (files.length > 1400) {
+        files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+        for (const old of files.slice(1100)) {
+          try {
+            fs.unlinkSync(old.full);
+          } catch {}
+        }
+      }
+    }
+  } catch {}
+}
+
+const isWavBuffer = (buf: Buffer) =>
+  buf.length > 44 && buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46;
+
+function finalizeVieneuWavBuffer(parts: Buffer[]): Buffer {
+  const wavBuf = Buffer.concat(parts);
+  if (isWavBuffer(wavBuf)) {
+    wavBuf.writeUInt32LE(wavBuf.length - 8, 4);
+    wavBuf.writeUInt32LE(wavBuf.length - 44, 40);
+  }
+  return wavBuf;
+}
+
+// ---------- Giọng đọc: VieNeu-TTS (stdio worker) + Edge TTS <-> Google TTS (tw-ob / gtx) ----------
 const escapeXml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-function splitText(text: string, max = 190): string[] {
+function splitText(text: string, max = 185): string[] {
   const chunks: string[] = [];
   let rest = text.trim();
   while (rest.length > max) {
@@ -593,7 +1046,6 @@ function splitText(text: string, max = 190): string[] {
   return chunks;
 }
 
-// Xếp hàng gọi Edge tuần tự cách nhau >= 350ms + chống UnhandledPromiseRejection khi timeout
 let edgeHang: Promise<unknown> = Promise.resolve();
 let edgeLanCuoi = 0;
 function edgeTts(text: string, rate: number, voiceName: string): Promise<Buffer> {
@@ -607,7 +1059,7 @@ function edgeTts(text: string, rate: number, voiceName: string): Promise<Buffer>
     }
   });
   edgeHang = viec.catch(() => {});
-  return viec;
+  return viec as Promise<Buffer>;
 }
 
 async function edgeTtsMot(text: string, rate: number, voiceName: string): Promise<Buffer> {
@@ -618,37 +1070,53 @@ async function edgeTtsMot(text: string, rate: number, voiceName: string): Promis
     const pct = Math.round((rate - 1) * 100);
     const { audioStream } = tts.toStream(escapeXml(text), {
       rate: `${pct >= 0 ? '+' : ''}${pct}%`,
-      pitch: TTS_PITCH,
+      pitch: voiceName.startsWith('en-') ? '+0%' : TTS_PITCH,
     });
     const chunks: Buffer[] = [];
     const read = (async () => {
       for await (const c of audioStream) chunks.push(c as Buffer);
     })();
-    read.catch(() => {}); // Chống crash UnhandledPromiseRejection khi timeout đóng stream ở finally
+    read.catch(() => {});
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('Edge TTS timeout')), 20_000);
+      timer = setTimeout(() => reject(new Error('Edge TTS timeout')), 16_000);
     });
     await Promise.race([read, timeout]);
-    if (chunks.length === 0) throw new Error('Edge TTS không trả âm thanh');
-    return Buffer.concat(chunks);
+    const merged = Buffer.concat(chunks);
+    if (merged.length <= 128 || merged[0] === 0x3c) throw new Error('Edge TTS không trả âm thanh hợp lệ');
+    return merged;
   } finally {
     clearTimeout(timer);
     tts.close();
   }
 }
 
-async function googleTts(text: string): Promise<Buffer> {
+async function googleTts(text: string, lang: 'vi' | 'en' = 'vi'): Promise<Buffer> {
   const parts: Buffer[] = [];
+  const tl = lang === 'en' ? 'en' : 'vi';
   for (const chunk of splitText(text)) {
-    const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=vi&client=tw-ob&q=${encodeURIComponent(chunk)}`;
-    const r = await fetch(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        Referer: 'https://translate.google.com/',
-      },
-    });
-    if (!r.ok) throw new Error(`Google TTS lỗi ${r.status}`);
-    parts.push(Buffer.from(await r.arrayBuffer()));
+    let okBuf: Buffer | null = null;
+    for (const client of ['tw-ob', 'gtx'] as const) {
+      try {
+        const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=${tl}&client=${client}&q=${encodeURIComponent(chunk)}`;
+        const r = await fetch(url, {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            Referer: 'https://translate.google.com/',
+          },
+          signal: AbortSignal.timeout(7000),
+        });
+        if (r.ok) {
+          const buf = Buffer.from(await r.arrayBuffer());
+          if (buf.length > 128 && buf[0] !== 0x3c) {
+            okBuf = buf;
+            break;
+          }
+        }
+      } catch {}
+    }
+    if (!okBuf) throw new Error(`Google TTS lỗi (${tl})`);
+    parts.push(okBuf);
   }
   return Buffer.concat(parts);
 }
@@ -687,18 +1155,26 @@ const getVieneuStatus = () => ({
   voices: vieneuVoices,
 });
 
-function resolveVieneuDir(): string {
+function resolveVieneuEnv(): { dir: string; pyExe: string } | null {
   const candidates = [
     process.env.VIENEU_DIR,
     path.join(__dirname, 'VieNeu-TTS'),
+    path.join(process.cwd(), 'VieNeu-TTS'),
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'VieNeu-TTS') : '',
+    path.join(os.homedir(), 'VieNeu-TTS'),
     path.join(__dirname, '..', 'LIVE-TRANGNGUYEN', 'VieNeu-TTS'),
+    'D:\\ANTIGRAVITY PROJECT\\LIVE-TRANGNGUYEN\\VieNeu-TTS',
     path.join(__dirname, '..', 'LIVE-CLASS', 'VieNeu-TTS'),
     'E:\\02_AI\\VieNeu-TTS',
-  ].filter((x): x is string => !!x);
+  ].filter(Boolean) as string[];
+
   for (const dir of candidates) {
-    if (fs.existsSync(path.join(dir, '.venv', 'Scripts', 'python.exe'))) return dir;
+    const winPy = path.join(dir, '.venv', 'Scripts', 'python.exe');
+    if (fs.existsSync(winPy)) return { dir, pyExe: winPy };
+    const unixPy = path.join(dir, '.venv', 'bin', 'python');
+    if (fs.existsSync(unixPy)) return { dir, pyExe: unixPy };
   }
-  return path.join(__dirname, 'VieNeu-TTS');
+  return null;
 }
 
 function pumpVieneuQueue() {
@@ -710,10 +1186,11 @@ function pumpVieneuQueue() {
       job.resolve(true);
       continue;
     }
-    const cacheKey = `${job.voice}|${job.text}`;
-    const cached = vieneuCache.get(cacheKey);
+    const cacheKey = `vieneu|${job.voice}|${job.text}`;
+    const cached = vieneuCache.get(cacheKey) ?? readTtsDiskCache(cacheKey);
     if (cached) {
       clearTimeout(job.timer);
+      vieneuCache.set(cacheKey, cached);
       job.res.setHeader('Content-Type', 'audio/wav');
       job.res.send(cached);
       job.resolve(true);
@@ -732,22 +1209,21 @@ function pumpVieneuQueue() {
 }
 
 function startVieneuWorker() {
-  const vieneuDir = resolveVieneuDir();
-  const pyExe = path.join(vieneuDir, '.venv', 'Scripts', 'python.exe');
-  const workerScript = path.join(__dirname, 'tools', 'vieneu-worker.py');
-  if (!fs.existsSync(pyExe) || !fs.existsSync(workerScript)) {
+  const envInfo = resolveVieneuEnv();
+  const workerScript = resolveStaticFile(path.join('tools', 'vieneu-worker.py'));
+  if (!envInfo || !workerScript) {
     console.log('[VieNeu] Chưa cài môi trường Python VieNeu-TTS, tự động dùng giọng Microsoft Edge.');
     vieneuState = 'unavailable';
     broadcast('vieneu', getVieneuStatus());
     return;
   }
 
-  console.log(`[VieNeu] Đang khởi động AI Voice tại: ${vieneuDir}`);
+  console.log(`[VieNeu] Đang khởi động AI Voice tại: ${envInfo.dir}`);
   vieneuState = 'loading';
   broadcast('vieneu', getVieneuStatus());
 
-  const proc = spawn(pyExe, ['-u', workerScript], {
-    cwd: vieneuDir,
+  const proc = spawn(envInfo.pyExe, ['-u', workerScript], {
+    cwd: envInfo.dir,
     stdio: ['pipe', 'pipe', 'inherit'],
     windowsHide: true,
     env: {
@@ -784,25 +1260,29 @@ function startVieneuWorker() {
         pumpVieneuQueue();
       } else if (frameType === 2) {
         if (currentJob && currentJob.id === reqId) {
-          if (!currentJob.res.headersSent) {
-            currentJob.res.setHeader('Content-Type', 'audio/wav');
-            currentJob.res.setHeader('Cache-Control', 'no-store');
-          }
           currentJob.parts.push(Buffer.from(payload));
-          if (!currentJob.res.writableEnded) currentJob.res.write(payload);
         }
       } else if (frameType === 3) {
         if (currentJob && currentJob.id === reqId) {
           const job = currentJob;
           currentJob = null;
           clearTimeout(job.timer);
-          if (!job.res.writableEnded) job.res.end();
           if (job.parts.length > 0) {
-            const cacheKey = `${job.voice}|${job.text}`;
-            vieneuCache.set(cacheKey, Buffer.concat(job.parts));
-            if (vieneuCache.size > 150) vieneuCache.delete(vieneuCache.keys().next().value!);
+            // Vá chuẩn header WAV 44-byte RIFF/data length để WebAudio decodeAudioData giải mã 100% không lỗi!
+            const wavBuf = finalizeVieneuWavBuffer(job.parts);
+            const cacheKey = `vieneu|${job.voice}|${job.text}`;
+            vieneuCache.set(cacheKey, wavBuf);
+            if (vieneuCache.size > 200) vieneuCache.delete(vieneuCache.keys().next().value!);
+            writeTtsDiskCache(cacheKey, wavBuf);
+            if (!job.res.writableEnded) {
+              job.res.setHeader('Content-Type', 'audio/wav');
+              job.res.setHeader('Cache-Control', 'public, max-age=86400');
+              job.res.send(wavBuf);
+            }
+            job.resolve(true);
+          } else {
+            job.resolve(false);
           }
-          job.resolve(true);
           pumpVieneuQueue();
         }
       } else if (frameType === 4) {
@@ -812,12 +1292,7 @@ function startVieneuWorker() {
           const job = currentJob;
           currentJob = null;
           clearTimeout(job.timer);
-          if (job.res.headersSent) {
-            if (!job.res.writableEnded) job.res.end();
-            job.resolve(true);
-          } else {
-            job.resolve(false);
-          }
+          job.resolve(false);
           pumpVieneuQueue();
         }
       }
@@ -832,12 +1307,7 @@ function startVieneuWorker() {
       const job = currentJob;
       currentJob = null;
       clearTimeout(job.timer);
-      if (job.res.headersSent) {
-        if (!job.res.writableEnded) job.res.end();
-        job.resolve(true);
-      } else {
-        job.resolve(false);
-      }
+      job.resolve(false);
     }
     while (priorityJobs.length > 0) {
       const j = priorityJobs.shift()!;
@@ -858,9 +1328,7 @@ const cleanupWorker = () => {
   if (vieneuProc) {
     try {
       vieneuProc.kill();
-    } catch {
-      // bỏ qua
-    }
+    } catch {}
     vieneuProc = null;
   }
 };
@@ -874,15 +1342,18 @@ process.on('SIGTERM', () => {
   process.exit(0);
 });
 
-const isEdgeSelection = (v: string) => !v || v === 'edge:M' || v === 'edge:F';
+const isNonVieneuSelection = (v: string) =>
+  !v || v === 'edge:M' || v === 'edge:F' || v === 'google:vi' || v.startsWith('edge:en');
 
 async function vieneuTts(text: string, res: express.Response, isPrefetch: boolean): Promise<boolean> {
   const voice = activeVieneuVoice;
-  if (isEdgeSelection(voice)) return false;
-  const cacheKey = `${voice}|${text}`;
-  const cached = vieneuCache.get(cacheKey);
+  if (isNonVieneuSelection(voice)) return false;
+  const cacheKey = `vieneu|${voice}|${text}`;
+  const cached = vieneuCache.get(cacheKey) ?? readTtsDiskCache(cacheKey);
   if (cached) {
+    vieneuCache.set(cacheKey, cached);
     res.setHeader('Content-Type', 'audio/wav');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
     res.send(cached);
     return true;
   }
@@ -923,7 +1394,7 @@ app.post('/api/tts/voice', (req, res) => {
   res.json({ success: true, ...getVieneuStatus() });
 });
 
-const ttsCache = new Map<string, Buffer>();
+const ttsRamCache = new Map<string, Buffer>();
 let edgeNghiDen = 0;
 let edgeDaBao = false;
 
@@ -931,20 +1402,36 @@ app.get('/api/tts', async (req, res) => {
   try {
     const raw = String(req.query.text || '').trim().slice(0, 1500);
     if (!raw) return res.status(400).send('Thiếu text');
+    const lang: 'vi' | 'en' = req.query.lang === 'en' ? 'en' : 'vi';
     const rate = Math.min(1.5, Math.max(0.5, Number(req.query.rate) || 1));
     const isPrefetch = req.query.prefetch === '1';
 
-    if (!isEdgeSelection(activeVieneuVoice) && (await vieneuTts(raw, res, isPrefetch))) return;
+    if (lang === 'vi' && !isNonVieneuSelection(activeVieneuVoice) && (await vieneuTts(raw, res, isPrefetch))) {
+      return;
+    }
 
     const text = raw.replace(/\[[^\]]*\]\s*/g, '').trim();
     if (!text) return res.status(204).end();
 
-    const edgeVoiceName = activeVieneuVoice === 'edge:F' ? TTS_VOICE_F : TTS_VOICE_M;
-    const key = `${edgeVoiceName}|${rate}|${text}`;
-    let audio = ttsCache.get(key);
+    const preferGoogle = activeVieneuVoice === 'google:vi' && lang === 'vi';
+    const isFemale = activeVieneuVoice === 'edge:F' || activeVieneuVoice === 'edge:en-F' || activeVieneuVoice === 'Trúc Ly';
+    const edgeVoiceName =
+      lang === 'en'
+        ? (isFemale ? TTS_VOICE_EN_F : TTS_VOICE_EN_M)
+        : (isFemale ? TTS_VOICE_F : TTS_VOICE_M);
+
+    const key = `${preferGoogle ? 'google' : edgeVoiceName}|${lang}|${rate}|${text}`;
+    let audio = ttsRamCache.get(key) ?? readTtsDiskCache(key);
+
     if (!audio) {
-      if (Date.now() < edgeNghiDen) {
-        audio = await googleTts(text);
+      if (preferGoogle) {
+        try {
+          audio = await googleTts(text, lang);
+        } catch {
+          audio = await edgeTts(text, rate, edgeVoiceName);
+        }
+      } else if (Date.now() < edgeNghiDen) {
+        audio = await googleTts(text, lang);
       } else {
         try {
           audio = await edgeTts(text, rate, edgeVoiceName);
@@ -957,20 +1444,195 @@ app.get('/api/tts', async (req, res) => {
           edgeNghiDen = Date.now() + (msg.includes('429') ? 60_000 : 15_000);
           if (!edgeDaBao) {
             edgeDaBao = true;
-            console.warn(`[Giọng] Edge lỗi (${msg}). Tạm dùng giọng Google ${msg.includes('429') ? 60 : 15} giây.`);
+            console.warn(`[Giọng] Edge lỗi (${msg}). Tự chuyển dự phòng sang Google TTS.`);
           }
-          audio = await googleTts(text);
+          audio = await googleTts(text, lang);
         }
       }
-      ttsCache.set(key, audio);
-      if (ttsCache.size > 200) ttsCache.delete(ttsCache.keys().next().value!);
+      ttsRamCache.set(key, audio);
+      if (ttsRamCache.size > 450) ttsRamCache.delete(ttsRamCache.keys().next().value!);
+      writeTtsDiskCache(key, audio);
+    } else {
+      ttsRamCache.set(key, audio);
     }
-    res.setHeader('Content-Type', 'audio/mpeg');
+
+    res.setHeader('Content-Type', isWavBuffer(audio) ? 'audio/wav' : 'audio/mpeg');
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.send(audio);
   } catch (err) {
     console.error('TTS lỗi:', err);
     res.status(500).json({ error: 'TTS failed' });
+  }
+});
+
+// ---------- 1-Click In-App Hot-Patch OTA (/api/app/version & /api/app/self-update) ----------
+function compareSemver(a: string, b: string): number {
+  const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
+  const pb = String(b || '0.0.0').replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) > (pb[i] || 0)) return 1;
+    if ((pa[i] || 0) < (pb[i] || 0)) return -1;
+  }
+  return 0;
+}
+
+async function fetchLatestRemoteVersion() {
+  const candidates: Array<Record<string, any>> = [];
+  const [ghRes, webRes] = await Promise.allSettled([
+    fetch('https://raw.githubusercontent.com/duongbirken2510/birken-releases/main/versions.json', {
+      headers: { 'Cache-Control': 'no-cache' },
+      signal: AbortSignal.timeout(4500),
+    }).then((r) => (r.ok ? r.json() : null)),
+    fetch(`https://duongbirken.deta.vn/api/sepay/webhook?action=check_version&app=${APP_CODE}`, {
+      signal: AbortSignal.timeout(4500),
+    }).then((r) => (r.ok ? r.json() : null)),
+  ]);
+
+  if (ghRes.status === 'fulfilled' && ghRes.value) {
+    const entry = ghRes.value?.apps?.[APP_CODE] ?? ghRes.value?.[APP_CODE];
+    if (entry?.latestVersion) candidates.push(entry);
+  }
+  if (webRes.status === 'fulfilled' && webRes.value) {
+    const entry = webRes.value?.data ?? webRes.value;
+    if (entry?.latestVersion) candidates.push(entry);
+  }
+
+  let best: Record<string, any> | null = null;
+  for (const c of candidates) {
+    if (!best || compareSemver(c.latestVersion, best.latestVersion) > 0) best = c;
+  }
+  return best;
+}
+
+app.get('/api/app/version', async (_req, res) => {
+  try {
+    const remote = await fetchLatestRemoteVersion();
+    const latestVersion = remote?.latestVersion || APP_VERSION;
+    res.json({
+      appCode: APP_CODE,
+      currentVersion: APP_VERSION,
+      latestVersion,
+      hasUpdate: compareSemver(latestVersion, APP_VERSION) > 0,
+      downloadUrl: remote?.downloadUrl || '',
+      androidUrl: remote?.androidUrl || '',
+      patchUrl: remote?.patchUrl || '',
+      patchSha256: remote?.patchSha256 || '',
+      requiresFullInstaller: Boolean(remote?.requiresFullInstaller),
+      releaseNotes: remote?.releaseNotes || '',
+    });
+  } catch {
+    res.json({
+      appCode: APP_CODE,
+      currentVersion: APP_VERSION,
+      latestVersion: APP_VERSION,
+      hasUpdate: false,
+    });
+  }
+});
+
+app.post('/api/app/self-update', async (_req, res) => {
+  try {
+    const remote = await fetchLatestRemoteVersion();
+    if (!remote || compareSemver(remote.latestVersion, APP_VERSION) <= 0) {
+      return res.json({ success: false, error: 'Bạn đang dùng phiên bản mới nhất!' });
+    }
+
+    // Chế độ 1: Hot-Patch .zip siêu tốc (~2 giây, giữ nguyên data/ và settings.json)
+    if (remote.patchUrl && !remote.requiresFullInstaller) {
+      const r = await fetch(remote.patchUrl, { signal: AbortSignal.timeout(30_000) });
+      if (r.ok) {
+        const zipBuf = Buffer.from(await r.arrayBuffer());
+        if (zipBuf.length > 256 && zipBuf[0] === 0x50 && zipBuf[1] === 0x4b) {
+          if (remote.patchSha256) {
+            const actualSha = crypto.createHash('sha256').update(zipBuf).digest('hex').toLowerCase();
+            if (actualSha !== String(remote.patchSha256).toLowerCase()) {
+              return res.status(400).json({ success: false, error: 'Mã kiểm tra SHA-256 gói cập nhật không khớp!' });
+            }
+          }
+          const stageRoot = path.join(DATA_DIR, '.ota-staging');
+          fs.rmSync(stageRoot, { recursive: true, force: true });
+          fs.mkdirSync(stageRoot, { recursive: true });
+          const zipFile = path.join(stageRoot, 'patch.zip');
+          const unpackDir = path.join(stageRoot, 'unpacked');
+          fs.writeFileSync(zipFile, zipBuf);
+          execSync(
+            `powershell -NoProfile -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('${zipFile.replace(/'/g, "''")}', '${unpackDir.replace(/'/g, "''")}')"`,
+            { stdio: 'ignore' }
+          );
+
+          const copyPatchOver = (srcDir: string, dstDir: string) => {
+            for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
+              if (ent.name === 'data' || ent.name === 'settings.json' || ent.name === 'node_modules' || ent.name === 'runtime') {
+                continue;
+              }
+              const s = path.join(srcDir, ent.name);
+              const d = path.join(dstDir, ent.name);
+              if (ent.isDirectory()) {
+                fs.mkdirSync(d, { recursive: true });
+                copyPatchOver(s, d);
+              } else {
+                try {
+                  fs.copyFileSync(s, d);
+                } catch {
+                  if (d.toLowerCase().endsWith('.exe') && fs.existsSync(d)) {
+                    try {
+                      fs.renameSync(d, `${d}.old_${Date.now()}`);
+                      fs.copyFileSync(s, d);
+                    } catch {}
+                  }
+                }
+              }
+            }
+          };
+          copyPatchOver(unpackDir, __dirname);
+          fs.rmSync(stageRoot, { recursive: true, force: true });
+
+          res.json({ success: true, mode: 'hot-patch', nextVersion: remote.latestVersion });
+          setTimeout(() => {
+            isShuttingDownServer = true;
+            cleanupWorker();
+            const serverCjs = path.join(__dirname, 'server.cjs');
+            const tsxCli = path.join(__dirname, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+            const args = fs.existsSync(serverCjs) ? [serverCjs] : [tsxCli, path.join(__dirname, 'server.ts')];
+            const child = spawn(process.execPath, args, {
+              cwd: __dirname,
+              detached: true,
+              stdio: 'ignore',
+              windowsHide: true,
+              env: { ...process.env, PORT: String(actualPort) },
+            });
+            child.unref();
+            process.exit(0);
+          }, 550);
+          return;
+        }
+      }
+    }
+
+    // Chế độ 2: Tải bộ cài đặt đầy đủ .EXE chạy /SILENT
+    if (remote.downloadUrl) {
+      const r = await fetch(remote.downloadUrl, { signal: AbortSignal.timeout(90_000) });
+      if (!r.ok) throw new Error(`Không tải được bộ cài (${r.status})`);
+      const exeBuf = Buffer.from(await r.arrayBuffer());
+      if (exeBuf.length < 5 * 1024 * 1024 || exeBuf[0] !== 0x4d || exeBuf[1] !== 0x5a) {
+        throw new Error('File bộ cài tải về không hợp lệ');
+      }
+      const tmpExe = path.join(os.tmpdir(), `LIVE-BoatRacing-Update-${Date.now()}.exe`);
+      fs.writeFileSync(tmpExe, exeBuf);
+      res.json({ success: true, mode: 'full-installer', nextVersion: remote.latestVersion });
+      setTimeout(() => {
+        isShuttingDownServer = true;
+        cleanupWorker();
+        const child = spawn(tmpExe, ['/SILENT'], { detached: true, stdio: 'ignore' });
+        child.unref();
+        process.exit(0);
+      }, 550);
+      return;
+    }
+
+    res.status(400).json({ success: false, error: 'Chưa tìm thấy đường dẫn gói cập nhật.' });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) });
   }
 });
 
@@ -996,31 +1658,50 @@ function listenOnAvailablePort(startPort: number, maxTries = 10): Promise<number
 }
 
 async function start() {
-  const distDir = path.join(__dirname, 'dist');
-  const distIndex = path.join(distDir, 'index.html');
-  if (process.env.NODE_ENV !== 'production' || !fs.existsSync(distIndex)) {
+  const distIndex = resolveStaticFile(path.join('dist', 'index.html'));
+  if (process.env.NODE_ENV !== 'production' || !distIndex) {
     const { createServer } = await import('vite');
+    const viteWatchIgnored = [
+      '**/data/**',
+      '**/release/**',
+      '**/Release_Windows/**',
+      '**/dist/**',
+      '**/runtime/**',
+      '**/android/**',
+      '**/settings.json',
+      '**/*.exe',
+      '**/*.apk',
+      '**/*.bat',
+    ];
     const vite = await createServer({
       server:
         process.env.LIVE_MODE === '1'
-          ? { middlewareMode: true, hmr: false, ws: false }
-          : { middlewareMode: true, hmr: { port: 24681 } },
+          ? { middlewareMode: true, hmr: false, ws: false, watch: { ignored: viteWatchIgnored } }
+          : { middlewareMode: true, hmr: { port: 24681 }, watch: { ignored: viteWatchIgnored } },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
+    const distDir = path.dirname(distIndex);
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => res.sendFile(distIndex));
+    app.get('*', (_req, res) => {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(fs.readFileSync(distIndex));
+    });
   }
 
   startVieneuWorker();
 
   actualPort = await listenOnAvailablePort(BASE_PORT);
   liveStats.port = actualPort;
-  console.log(`Server chạy ở http://localhost:${actualPort}  |  Link LIVE Studio: http://lvh.me:${actualPort}/?view=stage`);
+  console.log(
+    `[LIVE-BOAT RACING TIKTOK v${APP_VERSION}] Dashboard: http://localhost:${actualPort}  |  Stage 9:16: http://lvh.me:${actualPort}/?view=stage`
+  );
   if (wantUser) {
     console.log(`[TikTok] Tự kết nối lại @${wantUser} (lần trước đang kết nối)`);
-    connectTikTok(wantUser).catch((err) => scheduleReconnect(`Chưa kết nối được (${err instanceof Error ? err.message : err})`));
+    connectTikTok(wantUser).catch((err) =>
+      scheduleReconnect(`Chưa kết nối được (${err instanceof Error ? err.message : err})`)
+    );
   }
 }
 

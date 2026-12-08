@@ -1,19 +1,23 @@
 /**
- * Lõi luật chơi Ghe Ngo 34 Tỉnh (LIVE-DUAGHE — Phiên bản nâng cấp Duong Birken).
+ * Lõi luật chơi Ghe Ngo 34 Tỉnh (LIVE-DUAGHE v2.1 — Phiên bản Cộng Đồng Duong Birken).
  * Không phụ thuộc React hay Web Audio. Kiểm thử tự động: `npx tsx src/game/dua.check.ts`.
  *
- * Điểm nâng cấp cốt lõi:
+ * Điểm nâng cấp cốt lõi v2.1:
  * - Đổi ghe quê hương thông minh (sau 45s cooldown, chống khóa chết khi gõ nhầm)
  * - Bảo lưu Tim & Quà tặng cho khách mới chưa kịp gõ tên tỉnh (gõ tỉnh sau được cộng bù ngay)
- * - Cơ chế Quân số Thực chiến (tự cho nghỉ tay chèo treo máy > 6 phút để chống "ghe ma" Cấp 3 ảo)
- * - Gõ bình luận cổ vũ trên ghe (+3m mỗi 8s) tăng tương tác comment phòng LIVE
- * - Vinh danh Hoàng Sa / Trường Sa & Đảo tiền tiêu Tổ quốc
- * - Bảng vàng Tỉnh Hôm Nay + Bảng vàng Tuần + Cấp bậc Thủy Thủ Trọn Đời
- * - Chế độ Lễ Thu Quân Hạ Thủy (`nghiLive`) chào tạm biệt & chốt Follow cuối buổi
+ * - Thanh Sức Mạnh Cộng Đồng: 200 Tim -> Đại Thủy Triều x2 tốc độ 15s; 3 Chia Sẻ -> Pháo hoa +15m toàn đoàn
+ * - Phân loại Lời Chúc An Toàn 7 chủ đề (0% đọc nguyên văn bình luận tự do lên TTS)
+ * - Đội ghe mẫu gắn nhãn [AI] minh bạch khi phòng vắng, tự nhường sân 0.0s ngay khi có khán giả thật
+ * - Hỗ trợ song ngữ 100% Tiếng Việt / English (`liveLang`) + Hold-for-Voice chống cắt câu sắc phong/kết quả
+ * - Truyền dẫn Avatar thật của khán giả lên Bến Chờ, Bảng Vinh Danh Top Tay Chèo, Sắc Phong & Lễ Thu Quân
  */
-import { GAME, capBacTronDoi, capCua, danhHieu, giayTangToc } from './config';
+import type { LiveLang } from '../live/types';
+import { detectWish, WishLimiter } from '../live/chatter';
+import { isSyntheticTestAccount } from '../live/names';
+import { GAME, capBacTronDoi, capCua, danhHieu, giayTangToc, tenCapTheoNgonNgu } from './config';
 import { TINH_BY_ID, plain, tenCu, tenDao, timTinh } from './tinh';
-import { CHANG, CHANG_BY_ID, type Chang } from './chang';
+import { CHANG, CHANG_BY_ID, tenChangTheoNgonNgu, type Chang } from './chang';
+import { classifySafeWishTopic, type WishTopic } from './wishClassifier';
 
 export type Phase = 'chuyen' | 'dua' | 'ketQua' | 'sacPhong' | 'chonSong' | 'nghiLive';
 
@@ -28,6 +32,7 @@ interface Nguoi {
   hoatDong: number; // lần tương tác gần nhất (để lọc ghe ma)
   hoLuc: number; // lần gõ cổ vũ gần nhất
   active: boolean; // đang có mặt trên ghe
+  isAi?: boolean;
 }
 
 interface Ghe {
@@ -41,6 +46,7 @@ interface Ghe {
   nhipVong: number;
   toc: number;
   mTruoc: number;
+  hasRealRower?: boolean;
 }
 
 type SuKien =
@@ -53,6 +59,9 @@ export type Ev =
   | { t: 'chuyen'; chang: string; nha: string }
   | { t: 'len'; name: string; tinh: string; tinhMoi: boolean; doiGhe?: boolean; daoBienDong?: string }
   | { t: 'lenCap'; tinh: string; cap: string }
+  | { t: 'thuyTrieu' }
+  | { t: 'chiaSeThuong'; name: string }
+  | { t: 'chucPhuc'; name: string; topic: WishTopic }
   | { t: 'caChep'; tinh: string }
   | { t: 'vuMon'; tinh: string }
   | { t: 'caChepTruot'; tinh: string; thieu: number }
@@ -70,7 +79,7 @@ export type Ev =
   | { t: 'qua'; name: string; tinh: string | null; giay: number; coins: number }
   | { t: 'congBu'; name: string; tinh: string; giay: number; tim: number }
   | { t: 'thang'; tinh: string }
-  | { t: 'luuTayCheo'; list: { id: string; name: string; tinh: string; nhip: number }[]; mvpId: string }
+  | { t: 'luuTayCheo'; list: { id: string; name: string; avatar?: string; tinh: string; nhip: number }[]; mvpId: string }
   | { t: 'nghiLive'; topTinh: string };
 
 export type MauBanner = 'vang' | 'hong' | 'xanh' | 'trang' | 'do';
@@ -95,7 +104,24 @@ export interface GheView {
   tangToc: boolean;
   sucRong: boolean;
   sanNha: boolean;
+  isAiOnly?: boolean;
   caChep: { can: number; co: number; con: number } | null;
+}
+
+export interface BenChoItem {
+  id: string;
+  name: string;
+  avatar: string;
+  tinh: string;
+}
+
+export interface TopTayCheoView {
+  id: string;
+  name: string;
+  avatar: string;
+  tinh: string;
+  nhip: number;
+  capTronDoi: string;
 }
 
 export interface View {
@@ -113,6 +139,8 @@ export interface View {
   toast: { id: number; text: string; tinh: string; phu?: string } | null;
   ticker: { id: number; text: string } | null;
   benCho: string[];
+  benChoItems: BenChoItem[];
+  topTayCheo: TopTayCheoView[];
   hoChe: { id: number; tinh: string; text: string }[];
   timNguoi: { id: number; tinh: string; name: string }[];
   daiChien: { a: string; b: string; ma: number; mb: number } | null;
@@ -130,7 +158,7 @@ export interface View {
     nhip: number;
     danhHieu: string;
     capTronDoi: string;
-    top: { name: string; tinh: string; nhip: number }[];
+    top: { name: string; avatar: string; tinh: string; nhip: number }[];
   } | null;
   chonSong: { ds: { id: string; ten: string; mo: string; goi: string; phieu: number }[]; con: number } | null;
   nghiLive: {
@@ -138,13 +166,36 @@ export interface View {
     tongTayCheo: number;
     bang: { ten: string; n: number }[];
     bangTuan: { ten: string; n: number }[];
-    topTayCheo: { name: string; tinh: string; nhip: number }[];
+    topTayCheo: { name: string; avatar: string; tinh: string; nhip: number }[];
   } | null;
   quaLon: { id: number; name: string; gift: string; count: number } | null;
   songHep: boolean;
   senNo: boolean;
+  thuyTrieu: boolean;
+  thuyTrieuCon: number;
+  congDongTim: number;
+  congDongTimMucTieu: number;
+  congDongShare: number;
+  congDongShareMucTieu: number;
 }
 
+export interface HoSoEntry {
+  tongNhip: number;
+  sacPhong: number;
+  name?: string;
+  avatar?: string;
+  tinh?: string;
+  updatedAt?: number;
+}
+
+const AI_CREWS: ReadonlyArray<{ id: string; viName: string; enName: string; tinh: string }> = [
+  { id: 'ai_1', viName: '[AI] Tay Chèo Mẫu 01', enName: '[AI] Demo Rower 01', tinh: 'can-tho' },
+  { id: 'ai_2', viName: '[AI] Tay Chèo Mẫu 02', enName: '[AI] Demo Rower 02', tinh: 'ha-noi' },
+  { id: 'ai_3', viName: '[AI] Tay Chèo Mẫu 03', enName: '[AI] Demo Rower 03', tinh: 'da-nang' },
+  { id: 'ai_4', viName: '[AI] Tay Chèo Mẫu 04', enName: '[AI] Demo Rower 04', tinh: 'hcm' },
+];
+
+const isAiId = (id: string) => id.startsWith('ai_');
 const tenTinh = (id: string) => TINH_BY_ID.get(id)?.ten ?? id;
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const LAN_UU_TIEN = [2, 3, 1, 4, 0, 5];
@@ -155,14 +206,25 @@ export class DuaGhe {
   endsAt = 0;
   duaSec = GAME.duaSec;
   choDoiGhe = true;
+  liveLang: LiveLang = 'vi';
+  botSimEnabled = false;
+  wishVoiceEnabled = true;
+
+  congDongTim = 0;
+  congDongShare = 0;
+  thuyTrieuDen = 0;
+
   private startAt = 0;
   private lastTick = 0;
+  private lastAiPaddleAt = 0;
   chang: Chang = CHANG[0];
   private changDaDua = new Map<string, number>();
 
   nguoi = new Map<string, Nguoi>();
   ghe = new Map<string, Ghe>();
   private treo = new Map<string, { tim: number; giay: number; at: number }>();
+  private shareLuc = new Map<string, number>();
+  private wishLimiter = new WishLimiter(10 * 60_000, 25_000);
   private lan = new Map<string, number>();
   private xep: Ghe[] = [];
 
@@ -184,6 +246,7 @@ export class DuaGhe {
   private tickers: string[] = [];
   private ticker: { id: number; text: string; den: number } | null = null;
   private benCho: string[] = [];
+  private benChoItems: BenChoItem[] = [];
   private hoChe: { id: number; tinh: string; text: string; den: number }[] = [];
   private hoCheLuc = new Map<string, number>();
   private timNguoi: { id: number; tinh: string; name: string; den: number }[] = [];
@@ -194,7 +257,7 @@ export class DuaGhe {
   private lienTiep = 0;
   bang: Record<string, number> = {};
   bangTuan: Record<string, number> = {};
-  hoSo: Record<string, { tongNhip: number; sacPhong: number }> = {};
+  hoSo: Record<string, HoSoEntry> = {};
 
   private ketQua: View['ketQua'] = null;
   private sacPhong: View['sacPhong'] = null;
@@ -207,6 +270,14 @@ export class DuaGhe {
   constructor(now = Date.now()) {
     this.chang = CHANG[Math.floor(Math.random() * CHANG.length)];
     this.chuyen(now);
+  }
+
+  private get isEn() {
+    return this.liveLang === 'en';
+  }
+
+  private tenChang(c: Chang = this.chang) {
+    return tenChangTheoNgonNgu(c, this.liveLang);
   }
 
   lay(): Ev[] {
@@ -225,15 +296,141 @@ export class DuaGhe {
     }
   }
 
+  setLang(lang: LiveLang) {
+    if (this.liveLang !== lang) {
+      this.liveLang = lang;
+      this.tickers = [];
+      this.ticker = null;
+    }
+  }
+
+  setBotSim(enabled: boolean, now = Date.now()) {
+    this.botSimEnabled = enabled;
+    this.syncBotSim(now);
+  }
+
+  private hasRealActiveRowers(now: number): boolean {
+    for (const n of this.nguoi.values()) {
+      if (!n.isAi && !isAiId(n.id) && n.active && now - n.hoatDong < GAME.nghiDuaSauMs) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Xóa tức thì (0.0s) toàn bộ tay chèo [AI] khi có khán giả thật hoặc khi tắt chế độ đội mẫu */
+  private clearAiRowers() {
+    const affectedTinh = new Set<string>();
+    for (const [id, n] of [...this.nguoi.entries()]) {
+      if (n.isAi || isAiId(id)) {
+        this.nguoi.delete(id);
+        affectedTinh.add(n.tinh);
+      }
+    }
+    if (affectedTinh.size === 0) return;
+    for (const tid of affectedTinh) {
+      this.capNhatQuanSo(tid);
+      const g = this.ghe.get(tid);
+      if (g && g.nguoi === 0 && !g.hasRealRower) {
+        this.ghe.delete(tid);
+        this.lan.delete(tid);
+      }
+    }
+    this.benCho = this.benCho.filter((x) => !x.startsWith('[AI]'));
+    this.benChoItems = this.benChoItems.filter((x) => !isAiId(x.id) && !x.name.startsWith('[AI]'));
+  }
+
+  private syncBotSim(now: number) {
+    if (!this.botSimEnabled || this.phase === 'nghiLive' || this.hasRealActiveRowers(now)) {
+      this.clearAiRowers();
+      return;
+    }
+
+    for (const bot of AI_CREWS) {
+      const botName = this.isEn ? bot.enName : bot.viName;
+      let n = this.nguoi.get(bot.id);
+      if (!n) {
+        n = {
+          id: bot.id,
+          name: botName,
+          avatar: '',
+          tinh: bot.tinh,
+          nhip: 0,
+          tongNhipBuoi: 0,
+          lenLuc: now,
+          hoatDong: now,
+          hoLuc: 0,
+          active: true,
+          isAi: true,
+        };
+        this.nguoi.set(bot.id, n);
+      } else {
+        n.name = botName;
+        n.hoatDong = now;
+        n.active = true;
+      }
+
+      let g = this.ghe.get(bot.tinh);
+      if (!g) {
+        g = {
+          tinh: bot.tinh,
+          m: 0,
+          nguoi: 0,
+          cap: 0,
+          tangTocDen: 0,
+          sucRongDen: 0,
+          hoatDong: now,
+          nhipVong: 0,
+          toc: 0,
+          mTruoc: 0,
+          hasRealRower: false,
+        };
+        this.ghe.set(bot.tinh, g);
+      }
+      g.hoatDong = now;
+      this.capNhatQuanSo(bot.tinh);
+    }
+
+    if (this.phase === 'dua' && now - this.lastAiPaddleAt >= 1200) {
+      this.lastAiPaddleAt = now;
+      const pickBot = AI_CREWS[Math.floor(Math.random() * AI_CREWS.length)];
+      const g = this.ghe.get(pickBot.tinh);
+      const n = this.nguoi.get(pickBot.id);
+      if (g && n) {
+        const so = 1 + Math.floor(Math.random() * 3);
+        g.m += so * GAME.metMoiTim * this.heSo(g, now);
+        g.nhipVong += so;
+        n.nhip += so;
+        g.hoatDong = now;
+      }
+    }
+  }
+
   // ---------- Tương tác người xem ----------
 
   chat(p: { id: string; name: string; avatar?: string; comment: string }, now = Date.now()) {
     if (this.phase === 'nghiLive') return;
 
+    // Phân loại Lời Chúc An Toàn 7 chủ đề (0% đọc nguyên văn bình luận tự do)
+    if (this.wishVoiceEnabled && !isAiId(p.id)) {
+      const topic = classifySafeWishTopic(p.comment) ?? detectWish(p.comment);
+      if (topic && this.wishLimiter.allow(p.id, now)) {
+        this.tickers.unshift(
+          this.isEn
+            ? `🏮 Warm river blessings sent to ${rutGon(p.name, 16)}!`
+            : `🏮 Gửi lời chúc bình an & thuận buồm xuôi gió đến ${rutGon(p.name, 16)}!`
+        );
+        this.evs.push({ t: 'chucPhuc', name: p.name, topic });
+      }
+    }
+
     let daBauSong = false;
     if (this.phase === 'chonSong' && this.chon && !this.chon.daBau.has(p.id)) {
       const c = plain(p.comment);
-      const x = this.chon.ds.find((d) => CHANG_BY_ID.get(d.id)!.goi.some((g) => c.includes(plain(g))));
+      const x = this.chon.ds.find((d) => {
+        const ch = CHANG_BY_ID.get(d.id)!;
+        return ch.goi.some((g) => c.includes(plain(g))) || c.includes(plain(ch.tenEn));
+      });
       if (x) {
         x.phieu++;
         this.chon.daBau.add(p.id);
@@ -244,9 +441,10 @@ export class DuaGhe {
     const old = this.nguoi.get(p.id);
     const tinhGoi = timTinh(p.comment);
 
-    if (old) {
+    if (old && !old.isAi) {
       old.name = p.name;
       if (p.avatar) old.avatar = p.avatar;
+      this.clearAiRowers();
       this.kichHoatNguoi(old, now);
       if (daBauSong) return;
 
@@ -273,10 +471,11 @@ export class DuaGhe {
           old.tongNhipBuoi += 2;
           if (now - (this.hoCheLuc.get(g.tinh) ?? 0) > 1800) {
             this.hoCheLuc.set(g.tinh, now);
+            const hoPool = this.isEn ? GAME.hoCheEn : GAME.hoChe;
             this.hoChe.push({
               id: this.seq++,
               tinh: g.tinh,
-              text: GAME.hoChe[Math.floor(Math.random() * GAME.hoChe.length)],
+              text: hoPool[Math.floor(Math.random() * hoPool.length)],
               den: now + 1800,
             });
           }
@@ -286,6 +485,9 @@ export class DuaGhe {
     }
 
     if (!tinhGoi) return;
+    if (!isAiId(p.id)) {
+      this.clearAiRowers();
+    }
     const moi: Nguoi = {
       id: p.id,
       name: p.name,
@@ -297,6 +499,7 @@ export class DuaGhe {
       hoatDong: now,
       hoLuc: 0,
       active: true,
+      isAi: isAiId(p.id),
     };
     this.nguoi.set(p.id, moi);
     this.duaVaoGhe(moi, p.comment, now, false);
@@ -328,8 +531,22 @@ export class DuaGhe {
       const dangDua = this.dangDua(now);
       const cuoi = dangDua.length ? Math.min(...dangDua.map((x) => x.m)) : 0;
       const m0 = this.phase === 'dua' ? cuoi : 0;
-      g = { tinh: n.tinh, m: m0, nguoi: 0, cap: 0, tangTocDen: 0, sucRongDen: 0, hoatDong: now, nhipVong: 0, toc: 0, mTruoc: m0 };
+      g = {
+        tinh: n.tinh,
+        m: m0,
+        nguoi: 0,
+        cap: 0,
+        tangTocDen: 0,
+        sucRongDen: 0,
+        hoatDong: now,
+        nhipVong: 0,
+        toc: 0,
+        mTruoc: m0,
+        hasRealRower: !n.isAi,
+      };
       this.ghe.set(n.tinh, g);
+    } else if (!n.isAi) {
+      g.hasRealRower = true;
     }
     const capCu = g.cap;
     this.capNhatQuanSo(n.tinh);
@@ -340,17 +557,41 @@ export class DuaGhe {
     const cu = tenCu(comment, n.tinh);
     const t = TINH_BY_ID.get(n.tinh)!;
     const hs = this.hoSo[n.id];
-    const huyHieu = hs && hs.tongNhip >= 200 ? ` (${capBacTronDoi(hs.tongNhip).split('·')[1]?.trim() ?? ''})` : '';
+    const huyHieu =
+      hs && hs.tongNhip >= 200
+        ? ` (${capBacTronDoi(hs.tongNhip, this.liveLang).split('·')[1]?.trim() ?? ''})`
+        : '';
 
     this.toasts.push({
-      text: `${rutGon(n.name, 15).toUpperCase()} ${doiGhe ? 'CHUYỂN SANG' : 'ĐÃ LÊN'} GHE ${ten.toUpperCase()}`,
+      text: this.isEn
+        ? `${rutGon(n.name, 15).toUpperCase()} ${doiGhe ? 'SWITCHED TO' : 'BOARDED'} ${ten.toUpperCase()}`
+        : `${rutGon(n.name, 15).toUpperCase()} ${doiGhe ? 'CHUYỂN SANG' : 'ĐÃ LÊN'} GHE ${ten.toUpperCase()}`,
       tinh: n.tinh,
-      phu: daoInfo?.bienDong ? `🇻🇳 Tự hào ${daoInfo.dao} thân yêu · Thả tim ♥ để chèo!` : undefined,
+      phu: daoInfo?.bienDong
+        ? this.isEn
+          ? `🇻🇳 Proud salute from ${daoInfo.dao} · Tap Hearts ♥ to row!`
+          : `🇻🇳 Tự hào ${daoInfo.dao} thân yêu · Thả tim ♥ để chèo!`
+        : undefined,
     });
 
-    const moTaQue = daoInfo ? `${daoInfo.dao} thuộc ${ten}` : cu ? `${cu} nay về chung ${ten}` : t.chao;
-    this.tickers.push(`${rutGon(n.name, 14)}${huyHieu} vào ghe ${ten} · ${moTaQue}`);
-    this.ganBenCho(n.name);
+    const moTaQue = this.isEn
+      ? daoInfo
+        ? `${daoInfo.dao} (${ten})`
+        : cu
+          ? `${cu} -> ${ten}`
+          : 'Tap Hearts ♥ to paddle!'
+      : daoInfo
+        ? `${daoInfo.dao} thuộc ${ten}`
+        : cu
+          ? `${cu} nay về chung ${ten}`
+          : t.chao;
+
+    this.tickers.push(
+      this.isEn
+        ? `${rutGon(n.name, 14)}${huyHieu} joined ${ten} · ${moTaQue}`
+        : `${rutGon(n.name, 14)}${huyHieu} vào ghe ${ten} · ${moTaQue}`
+    );
+    if (!n.isAi) this.ganBenCho(n);
 
     this.evs.push({
       t: 'len',
@@ -374,22 +615,47 @@ export class DuaGhe {
       }
       if (pending.giay > 0) {
         g.tangTocDen = Math.max(g.tangTocDen, now) + pending.giay * 1000;
-        this.tickers.unshift(`⚡ Cộng bù tiếp sức của ${rutGon(n.name, 14)} · Ghe ${ten} TĂNG TỐC ${pending.giay}s!`);
+        this.tickers.unshift(
+          this.isEn
+            ? `⚡ Saved boost activated for ${rutGon(n.name, 14)} · ${ten} BOOSTS ${pending.giay}s!`
+            : `⚡ Cộng bù tiếp sức của ${rutGon(n.name, 14)} · Ghe ${ten} TĂNG TỐC ${pending.giay}s!`
+        );
         this.evs.push({ t: 'congBu', name: n.name, tinh: ten, giay: pending.giay, tim: pending.tim });
       }
     }
 
     if (g.cap > capCu) {
-      const tenCap = GAME.tenCap[g.cap];
-      this.phat({ tieuDe: 'LÊN CẤP!', phu: `${ten} · ${tenCap}`, mau: 'vang' });
-      this.tickers.push(`${ten} LÊN CẤP · ${tenCap.toUpperCase()}`);
+      const tenCap = tenCapTheoNgonNgu(g.cap, this.liveLang);
+      this.phat({
+        tieuDe: this.isEn ? 'LEVEL UP!' : 'LÊN CẤP!',
+        phu: `${ten} · ${tenCap}`,
+        mau: 'vang',
+      });
+      this.tickers.push(`${ten} ${this.isEn ? 'EVOLVED' : 'LÊN CẤP'} · ${tenCap.toUpperCase()}`);
       this.evs.push({ t: 'lenCap', tinh: ten, cap: tenCap });
     }
   }
 
-  /** Thả tim: người đã lên ghe thì chèo thêm mét; chưa lên ghe thì giữ tạm vào kho chờ */
-  tim(id: string, so: number, now = Date.now()) {
+  /** Thả tim: cộng thanh Đại Thủy Triều 200 tim; người đã lên ghe thì chèo thêm mét; chưa lên ghe thì giữ tạm */
+  tim(id: string, so: number, now = Date.now(), avatar?: string) {
     if (so <= 0 || this.phase === 'nghiLive') return;
+
+    if (!isAiId(id) && this.phase === 'dua') {
+      this.congDongTim += so;
+      if (this.congDongTim >= GAME.thuyTrieuTimTarget) {
+        this.congDongTim %= GAME.thuyTrieuTimTarget;
+        this.thuyTrieuDen = Math.max(this.thuyTrieuDen, now) + GAME.thuyTrieuGiay * 1000;
+        this.phat({
+          tieuDe: this.isEn ? 'TIDAL SURGE ×2!' : 'ĐẠI THỦY TRIỀU ×2!',
+          phu: this.isEn
+            ? `${GAME.thuyTrieuTimTarget} community hearts · 2× speed for ${GAME.thuyTrieuGiay}s`
+            : `đủ ${GAME.thuyTrieuTimTarget} tim cộng đồng · toàn sông ×2 tốc độ ${GAME.thuyTrieuGiay}s`,
+          mau: 'xanh',
+        });
+        this.evs.push({ t: 'thuyTrieu' });
+      }
+    }
+
     const n = this.nguoi.get(id);
     if (!n) {
       const cur = this.treo.get(id) ?? { tim: 0, giay: 0, at: now };
@@ -398,6 +664,10 @@ export class DuaGhe {
       this.treo.set(id, cur);
       if (this.treo.size > 500) this.treo.delete(this.treo.keys().next().value!);
       return;
+    }
+    if (!n.isAi) {
+      if (avatar) n.avatar = avatar;
+      this.clearAiRowers();
     }
     this.kichHoatNguoi(n, now);
     const g = this.ghe.get(n.tinh);
@@ -413,19 +683,68 @@ export class DuaGhe {
     for (const sk of this.suKien) if (sk.loai === 'caChep' && sk.tinh === g.tinh) sk.co += so;
     if (now - (this.hoCheLuc.get(g.tinh) ?? 0) > 2500 && Math.random() < 0.35) {
       this.hoCheLuc.set(g.tinh, now);
-      this.hoChe.push({ id: this.seq++, tinh: g.tinh, text: GAME.hoChe[Math.floor(Math.random() * GAME.hoChe.length)], den: now + 1800 });
+      const hoPool = this.isEn ? GAME.hoCheEn : GAME.hoChe;
+      this.hoChe.push({
+        id: this.seq++,
+        tinh: g.tinh,
+        text: hoPool[Math.floor(Math.random() * hoPool.length)],
+        den: now + 1800,
+      });
     }
     if (Math.random() < 0.25 && this.timNguoi.length < 8) {
       this.timNguoi.push({ id: this.seq++, tinh: g.tinh, name: rutGon(n.name, 12), den: now + 1600 });
     }
-    this.ganBenCho(n.name);
+    if (!n.isAi) this.ganBenCho(n);
+  }
+
+  /** Chia sẻ phiên LIVE: đủ 3 lượt chia sẻ -> Pháo hoa tiếp lửa +15m cho toàn bộ đoàn ghe đang đua */
+  share(p: { id: string; name: string; avatar?: string }, now = Date.now()) {
+    if (this.phase === 'nghiLive') return;
+    const prevAt = this.shareLuc.get(p.id) ?? 0;
+    if (now - prevAt < 2000) return;
+    this.shareLuc.set(p.id, now);
+    if (this.shareLuc.size > 400) this.shareLuc.delete(this.shareLuc.keys().next().value!);
+
+    const n = this.nguoi.get(p.id);
+    if (n && !n.isAi) {
+      if (p.avatar) n.avatar = p.avatar;
+      this.kichHoatNguoi(n, now);
+    }
+
+    this.congDongShare++;
+    if (this.congDongShare >= GAME.chiaSeTarget) {
+      this.congDongShare %= GAME.chiaSeTarget;
+      for (const g of this.dangDua(now)) {
+        g.m += GAME.chiaSeMet;
+        g.mTruoc += GAME.chiaSeMet * 0.6;
+        g.hoatDong = now;
+      }
+      this.phat({
+        tieuDe: this.isEn ? 'SHARE FIREWORKS!' : 'PHÁO HOA TIẾP LỬA!',
+        phu: this.isEn
+          ? `${GAME.chiaSeTarget} stream shares · every racing boat +${GAME.chiaSeMet}m`
+          : `đủ ${GAME.chiaSeTarget} lượt chia sẻ · toàn đoàn ghe +${GAME.chiaSeMet}m`,
+        mau: 'vang',
+      });
+      this.evs.push({ t: 'chiaSeThuong', name: p.name });
+    } else {
+      this.tickers.unshift(
+        this.isEn
+          ? `↗️ ${rutGon(p.name, 14)} shared the LIVE (${this.congDongShare}/${GAME.chiaSeTarget} for +${GAME.chiaSeMet}m!)`
+          : `↗️ ${rutGon(p.name, 14)} vừa chia sẻ LIVE (${this.congDongShare}/${GAME.chiaSeTarget} mở Pháo Hoa +${GAME.chiaSeMet}m!)`
+      );
+    }
   }
 
   /** Tặng quà: ghe người tặng bứt tốc ngay; nếu chưa gõ tỉnh thì bảo lưu số giây tăng tốc */
-  qua(p: { id: string; name: string; gift: string; count: number; coins: number }, now = Date.now()) {
+  qua(p: { id: string; name: string; avatar?: string; gift: string; count: number; coins: number }, now = Date.now()) {
     if (this.phase === 'nghiLive') return;
     const n = this.nguoi.get(p.id);
-    if (n) this.kichHoatNguoi(n, now);
+    if (n && !n.isAi) {
+      if (p.avatar) n.avatar = p.avatar;
+      this.clearAiRowers();
+      this.kichHoatNguoi(n, now);
+    }
     const g = n && this.ghe.get(n.tinh);
     const giay = Math.min(GAME.tangTocMaxSec, giayTangToc(p.coins));
     const ten = g ? tenTinh(g.tinh) : null;
@@ -433,13 +752,21 @@ export class DuaGhe {
     if (g) {
       g.tangTocDen = Math.max(g.tangTocDen, now) + giay * 1000;
       g.hoatDong = now;
-      this.tickers.unshift(`${rutGon(p.name, 14)} tặng ${p.gift}${so} · Ghe ${ten} TĂNG TỐC ${giay} giây`);
+      this.tickers.unshift(
+        this.isEn
+          ? `${rutGon(p.name, 14)} sent ${p.gift}${so} · ${ten} BOOSTS ${giay}s`
+          : `${rutGon(p.name, 14)} tặng ${p.gift}${so} · Ghe ${ten} TĂNG TỐC ${giay} giây`
+      );
     } else if (giay > 0) {
       const cur = this.treo.get(p.id) ?? { tim: 0, giay: 0, at: now };
       cur.giay = Math.min(GAME.tangTocMaxSec, cur.giay + giay);
       cur.at = now;
       this.treo.set(p.id, cur);
-      this.tickers.unshift(`🎁 Đã giữ +${cur.giay}s tăng tốc cho ${rutGon(p.name, 14)} · Gõ tên tỉnh quê bạn ngay!`);
+      this.tickers.unshift(
+        this.isEn
+          ? `🎁 Saved +${cur.giay}s boost for ${rutGon(p.name, 14)} · Type your province name now!`
+          : `🎁 Đã giữ +${cur.giay}s tăng tốc cho ${rutGon(p.name, 14)} · Gõ tên tỉnh quê bạn ngay!`
+      );
     }
     if (p.coins >= GAME.quaLonXu) this.quaLon = { id: this.seq++, name: p.name, gift: p.gift, count: p.count, den: now + 3500 };
     this.evs.push({ t: 'qua', name: p.name, tinh: ten, giay, coins: p.coins });
@@ -447,11 +774,12 @@ export class DuaGhe {
 
   // ---------- Vòng chạy ----------
 
-  tick(now = Date.now()) {
+  tick(now = Date.now(), holdForVoice = false) {
     const dt = this.lastTick ? Math.min(1, (now - this.lastTick) / 1000) : 0;
     this.lastTick = now;
     if (this.phase === 'nghiLive') return;
 
+    this.syncBotSim(now);
     this.lamMoiHang(now);
 
     if (this.phase === 'dua') this.chayDua(dt, now);
@@ -462,7 +790,12 @@ export class DuaGhe {
         g.mTruoc = g.m;
       }
     }
-    if (now >= this.endsAt) this.sang(now);
+    if (now >= this.endsAt) {
+      const canHoldPhase = this.phase === 'ketQua' || this.phase === 'sacPhong' || this.phase === 'chonSong';
+      if (!(canHoldPhase && holdForVoice && now < this.endsAt + 6500)) {
+        this.sang(now);
+      }
+    }
 
     if (this.banner && now >= this.banner.den) this.banner = null;
     if (!this.banner && this.banners.length) this.banner = { ...this.banners.shift()!, den: now + 2600 };
@@ -470,7 +803,12 @@ export class DuaGhe {
     if (!this.toast && this.toasts.length) {
       if (this.toasts.length > 4) {
         const n = this.toasts.length;
-        this.toasts = [{ text: `+${n} TAY CHÈO VỪA LÊN GHE`, tinh: this.toasts[n - 1].tinh }];
+        this.toasts = [
+          {
+            text: this.isEn ? `+${n} ROWERS JUST BOARDED` : `+${n} TAY CHÈO VỪA LÊN GHE`,
+            tinh: this.toasts[n - 1].tinh,
+          },
+        ];
       }
       const t = this.toasts.shift()!;
       this.toast = { id: this.seq++, ...t, den: now + 1800 };
@@ -499,7 +837,11 @@ export class DuaGhe {
     const dau = xep[0];
     if (dau && this.dauCu && dau.tinh !== this.dauCu && now - this.startAt > 6000 && now - this.vuotLuc > 6000 && dau.m > 5) {
       this.vuotLuc = now;
-      this.phat({ tieuDe: 'VƯỢT!', phu: `${tenTinh(dau.tinh)} lên dẫn đầu`, mau: 'hong' });
+      this.phat({
+        tieuDe: this.isEn ? 'NEW LEADER!' : 'VƯỢT!',
+        phu: this.isEn ? `${tenTinh(dau.tinh)} takes 1st place` : `${tenTinh(dau.tinh)} lên dẫn đầu`,
+        mau: 'hong',
+      });
       this.evs.push({ t: 'vuot', tinh: tenTinh(dau.tinh) });
     }
     if (dau) this.dauCu = dau.tinh;
@@ -518,13 +860,21 @@ export class DuaGhe {
           const nhay = Math.min(GAME.vuMonToiDa, Math.max(30, truoc ? truoc.m - g.m + 12 : 30));
           g.m += nhay;
           g.mTruoc += nhay * 0.7;
-          this.phat({ tieuDe: 'VƯỢT VŨ MÔN!', phu: `ghe ${tenTinh(g.tinh)} lao lên`, mau: 'vang' });
+          this.phat({
+            tieuDe: this.isEn ? 'DRAGON LEAP!' : 'VƯỢT VŨ MÔN!',
+            phu: this.isEn ? `${tenTinh(g.tinh)} surges forward` : `ghe ${tenTinh(g.tinh)} lao lên`,
+            mau: 'vang',
+          });
           this.evs.push({ t: 'vuMon', tinh: tenTinh(g.tinh) });
         }
         sk.den = 0;
       } else if (sk.loai === 'caChep' && now >= sk.den) {
         const ten = tenTinh(sk.tinh);
-        this.phat({ tieuDe: 'CÁ CHÉP LẶN MẤT', phu: `ghe ${ten} còn thiếu ${sk.can - sk.co} tim`, mau: 'trang' });
+        this.phat({
+          tieuDe: this.isEn ? 'CARP DIVED AWAY' : 'CÁ CHÉP LẶN MẤT',
+          phu: this.isEn ? `${ten} missed by ${sk.can - sk.co} hearts` : `ghe ${ten} còn thiếu ${sk.can - sk.co} tim`,
+          mau: 'trang',
+        });
         this.evs.push({ t: 'caChepTruot', tinh: ten, thieu: sk.can - sk.co });
       }
     }
@@ -537,7 +887,11 @@ export class DuaGhe {
 
     if (!this.daNuocRut && con <= GAME.nuocRutSec) {
       this.daNuocRut = true;
-      this.phat({ tieuDe: 'NƯỚC RÚT!', phu: '30 giây cuối · thả tim thật mạnh', mau: 'hong' });
+      this.phat({
+        tieuDe: this.isEn ? 'FINAL SPRINT!' : 'NƯỚC RÚT!',
+        phu: this.isEn ? 'Final 30 seconds · tap hearts hard!' : '30 giây cuối · thả tim thật mạnh',
+        mau: 'hong',
+      });
       if (dau) this.evs.push({ t: 'nuocRut', dau: tenTinh(dau.tinh), cach: Math.round(dau.m - (xep[1]?.m ?? 0)) });
     }
     if (this.daNuocRut && now - this.tiepSucLuc > 4500) {
@@ -545,9 +899,13 @@ export class DuaGhe {
       for (const x of this.timGanDay) if (now - x.at < 4000) dem.set(x.id, (dem.get(x.id) ?? 0) + x.n);
       const best = [...dem.entries()].sort((a, b) => b[1] - a[1])[0];
       const n = best && best[1] >= 3 ? this.nguoi.get(best[0]) : null;
-      if (n) {
+      if (n && !n.isAi) {
         this.tiepSucLuc = now;
-        this.phat({ tieuDe: rutGon(n.name, 14).toUpperCase(), phu: `tiếp sức nước rút cho ghe ${tenTinh(n.tinh)}`, mau: 'vang' });
+        this.phat({
+          tieuDe: rutGon(n.name, 14).toUpperCase(),
+          phu: this.isEn ? `powering up ${tenTinh(n.tinh)} in the sprint` : `tiếp sức nước rút cho ghe ${tenTinh(n.tinh)}`,
+          mau: 'vang',
+        });
         if (now - this.tiepSucNoiLuc > 9000) {
           this.tiepSucNoiLuc = now;
           this.evs.push({ t: 'tiepSuc', name: n.name, tinh: tenTinh(n.tinh) });
@@ -566,23 +924,43 @@ export class DuaGhe {
       const can = GAME.caChepTim(g.nguoi);
       this.suKien = this.suKien.filter((s) => s.loai !== 'caChep');
       this.suKien.push({ loai: 'caChep', tinh: g.tinh, can, co: 0, den: now + GAME.caChepGiay * 1000 });
-      this.phat({ tieuDe: 'CÁ CHÉP VÀNG!', phu: `ghe ${tenTinh(g.tinh)} · thả tim để VƯỢT VŨ MÔN`, mau: 'vang' });
+      this.phat({
+        tieuDe: this.isEn ? 'GOLDEN CARP!' : 'CÁ CHÉP VÀNG!',
+        phu: this.isEn ? `${tenTinh(g.tinh)} · tap hearts for DRAGON LEAP` : `ghe ${tenTinh(g.tinh)} · thả tim để VƯỢT VŨ MÔN`,
+        mau: 'vang',
+      });
       this.evs.push({ t: 'caChep', tinh: tenTinh(g.tinh) });
     } else if (loai === 'sucRong' && xep.length >= 1) {
       const g = xep[Math.floor(Math.random() * xep.length)];
       g.sucRongDen = now + GAME.sucRongGiay * 1000;
       this.suKien.push({ loai: 'sucRong', tinh: g.tinh, den: g.sucRongDen });
-      this.phat({ tieuDe: 'SỨC RỒNG!', phu: `${tenTinh(g.tinh)} nhanh hơn 20% · ${GAME.sucRongGiay} giây`, mau: 'vang' });
+      this.phat({
+        tieuDe: this.isEn ? 'DRAGON MIGHT!' : 'SỨC RỒNG!',
+        phu: this.isEn
+          ? `${tenTinh(g.tinh)} +20% speed · ${GAME.sucRongGiay}s`
+          : `${tenTinh(g.tinh)} nhanh hơn 20% · ${GAME.sucRongGiay} giây`,
+        mau: 'vang',
+      });
       this.evs.push({ t: 'sucRong', tinh: tenTinh(g.tinh) });
     } else if (loai === 'songHep') {
       this.suKien = this.suKien.filter((s) => s.loai !== 'songHep');
       this.suKien.push({ loai: 'songHep', den: now + GAME.songHepGiay * 1000 });
-      this.phat({ tieuDe: 'KHÚC SÔNG HẸP!', phu: 'bờ lấn vào · giữ vị trí, lách qua nào', mau: 'xanh' });
+      this.phat({
+        tieuDe: this.isEn ? 'NARROW GORGE!' : 'KHÚC SÔNG HẸP!',
+        phu: this.isEn ? 'swirling currents slow the leader · catch up now!' : 'bờ lấn vào · giữ vị trí, lách qua nào',
+        mau: 'xanh',
+      });
       this.evs.push({ t: 'songHep' });
     } else if (loai === 'senNo') {
       this.suKien = this.suKien.filter((s) => s.loai !== 'senNo');
       this.suKien.push({ loai: 'senNo', den: now + GAME.senNoGiay * 1000 });
-      this.phat({ tieuDe: 'MÙA SEN NỞ!', phu: 'sen nở đón đoàn sau · ghe ngoài top 3 chèo được gấp đôi mét', mau: 'vang' });
+      this.phat({
+        tieuDe: this.isEn ? 'LOTUS BLOOM!' : 'MÙA SEN NỞ!',
+        phu: this.isEn
+          ? 'chasing boats outside Top 3 earn 2× meters per heart'
+          : 'sen nở đón đoàn sau · ghe ngoài top 3 chèo được gấp đôi mét',
+        mau: 'vang',
+      });
       this.evs.push({ t: 'senNo' });
     }
   }
@@ -605,21 +983,41 @@ export class DuaGhe {
       const g = xep[1 + Math.floor(Math.random() * Math.min(5, xep.length - 1))];
       const can = GAME.caChepTim(g.nguoi);
       this.suKien.push({ loai: 'caChep', tinh: g.tinh, can, co: 0, den: now + GAME.caChepGiay * 1000 });
-      this.phat({ tieuDe: 'CÁ CHÉP VÀNG!', phu: `ghe ${tenTinh(g.tinh)} · thả tim để VƯỢT VŨ MÔN`, mau: 'vang' });
+      this.phat({
+        tieuDe: this.isEn ? 'GOLDEN CARP!' : 'CÁ CHÉP VÀNG!',
+        phu: this.isEn ? `${tenTinh(g.tinh)} · tap hearts for DRAGON LEAP` : `ghe ${tenTinh(g.tinh)} · thả tim để VƯỢT VŨ MÔN`,
+        mau: 'vang',
+      });
       this.evs.push({ t: 'caChep', tinh: tenTinh(g.tinh) });
     } else if (chon === 'sucRong') {
       const g = xep[1 + Math.floor(Math.random() * (xep.length - 1))];
       g.sucRongDen = now + GAME.sucRongGiay * 1000;
       this.suKien.push({ loai: 'sucRong', tinh: g.tinh, den: g.sucRongDen });
-      this.phat({ tieuDe: 'SỨC RỒNG!', phu: `${tenTinh(g.tinh)} nhanh hơn 20% · ${GAME.sucRongGiay} giây`, mau: 'vang' });
+      this.phat({
+        tieuDe: this.isEn ? 'DRAGON MIGHT!' : 'SỨC RỒNG!',
+        phu: this.isEn
+          ? `${tenTinh(g.tinh)} +20% speed · ${GAME.sucRongGiay}s`
+          : `${tenTinh(g.tinh)} nhanh hơn 20% · ${GAME.sucRongGiay} giây`,
+        mau: 'vang',
+      });
       this.evs.push({ t: 'sucRong', tinh: tenTinh(g.tinh) });
     } else if (chon === 'songHep') {
       this.suKien.push({ loai: 'songHep', den: now + GAME.songHepGiay * 1000 });
-      this.phat({ tieuDe: 'KHÚC SÔNG HẸP!', phu: 'bờ lấn vào · giữ vị trí, lách qua nào', mau: 'xanh' });
+      this.phat({
+        tieuDe: this.isEn ? 'NARROW GORGE!' : 'KHÚC SÔNG HẸP!',
+        phu: this.isEn ? 'swirling currents slow the leader · catch up now!' : 'bờ lấn vào · giữ vị trí, lách qua nào',
+        mau: 'xanh',
+      });
       this.evs.push({ t: 'songHep' });
     } else {
       this.suKien.push({ loai: 'senNo', den: now + GAME.senNoGiay * 1000 });
-      this.phat({ tieuDe: 'MÙA SEN NỞ!', phu: 'sen nở đón đoàn sau · ghe ngoài top 3 chèo được gấp đôi mét', mau: 'vang' });
+      this.phat({
+        tieuDe: this.isEn ? 'LOTUS BLOOM!' : 'MÙA SEN NỞ!',
+        phu: this.isEn
+          ? 'chasing boats outside Top 3 earn 2× meters per heart'
+          : 'sen nở đón đoàn sau · ghe ngoài top 3 chèo được gấp đôi mét',
+        mau: 'vang',
+      });
       this.evs.push({ t: 'senNo' });
     }
   }
@@ -628,6 +1026,7 @@ export class DuaGhe {
     let f = 1 + (GAME.capThuong[g.cap] ?? 0);
     if (g.tinh === this.chang.nha) f *= GAME.sanNha;
     if (g.sucRongDen > now) f *= GAME.sucRongHeSo;
+    if (this.thuyTrieuDen > now) f *= GAME.thuyTrieuHeSo;
     const hang = this.xep.indexOf(g) + 1;
     if (this.suKien.some((s) => s.loai === 'senNo') && hang > 3) f *= GAME.senNoHeSo;
     if (this.suKien.some((s) => s.loai === 'songHep') && hang === 1) f *= GAME.songHepHeSo;
@@ -655,7 +1054,7 @@ export class DuaGhe {
       const top = ds.filter((d) => d.phieu === max);
       const id = top.length ? top[Math.floor(Math.random() * top.length)].id : CHANG[0].id;
       this.changSau = CHANG_BY_ID.get(id)!;
-      this.evs.push({ t: 'chotSong', chang: this.changSau.ten });
+      this.evs.push({ t: 'chotSong', chang: this.tenChang(this.changSau) });
       this.chon = null;
       return this.chuyen(now);
     }
@@ -670,12 +1069,13 @@ export class DuaGhe {
     this.endsAt = now + GAME.chuyenSec * 1000;
     this.ketQua = null;
     this.sacPhong = null;
+    this.thuyTrieuDen = 0;
 
     // Lọc tay chèo đã rời phòng (> 6 phút không tương tác) để chống "ghe ma" Cấp 3 ảo
     const tinhCanTinhLai = new Set<string>();
     for (const n of this.nguoi.values()) {
       n.nhip = 0;
-      if (n.active && now - n.hoatDong > GAME.nghiNguoiSauMs) {
+      if (!n.isAi && n.active && now - n.hoatDong > GAME.nghiNguoiSauMs) {
         n.active = false;
         tinhCanTinhLai.add(n.tinh);
       }
@@ -696,7 +1096,7 @@ export class DuaGhe {
     this.dauCu = '';
     this.daNuocRut = false;
     this.changDaDua.set(this.chang.id, this.vong);
-    this.evs.push({ t: 'chuyen', chang: this.chang.ten, nha: tenTinh(this.chang.nha) });
+    this.evs.push({ t: 'chuyen', chang: this.tenChang(this.chang), nha: tenTinh(this.chang.nha) });
   }
 
   private batDauDua(now: number) {
@@ -709,7 +1109,12 @@ export class DuaGhe {
   private ketThucDua(now: number) {
     this.lamMoiHang(now);
     const top = this.xep.filter((g) => g.m > 0).slice(0, 3);
-    if (top[0]) {
+    const realRowers = [...this.nguoi.values()]
+      .filter((n) => !n.isAi && !isAiId(n.id) && n.nhip > 0)
+      .sort((a, b) => b.nhip - a.nhip);
+
+    // Chỉ ghi Bảng Vàng tỉnh thật sự khi đội chiến thắng có khán giả thật (0% ghi điểm giả lập [AI])
+    if (top[0] && top[0].hasRealRower) {
       const w = top[0].tinh;
       this.lienTiep = w === this.thangCuoi ? this.lienTiep + 1 : 1;
       this.thangCuoi = w;
@@ -717,9 +1122,10 @@ export class DuaGhe {
       this.bangTuan[w] = (this.bangTuan[w] ?? 0) + 1;
       this.evs.push({ t: 'thang', tinh: w });
     }
+
     this.ketQua = {
       top: top.map((g) => ({ tinh: g.tinh, ten: tenTinh(g.tinh), m: Math.round(g.m) })),
-      lienTiep: top[0] ? this.lienTiep : 0,
+      lienTiep: top[0] && top[0].hasRealRower ? this.lienTiep : 0,
       bang: this.topBang(this.bang),
       bangTuan: this.topBang(this.bangTuan),
     };
@@ -729,19 +1135,22 @@ export class DuaGhe {
       lienTiep: this.ketQua.lienTiep,
     });
 
-    const rowers = [...this.nguoi.values()].filter((n) => n.nhip > 0).sort((a, b) => b.nhip - a.nhip);
-    const best = rowers[0];
-    if (rowers.length > 0) {
-      for (const r of rowers) {
+    const best = realRowers[0];
+    if (realRowers.length > 0) {
+      for (const r of realRowers) {
         const cur = this.hoSo[r.id] ?? { tongNhip: 0, sacPhong: 0 };
         this.hoSo[r.id] = {
           tongNhip: cur.tongNhip + r.nhip,
           sacPhong: cur.sacPhong + (best && r.id === best.id ? 1 : 0),
+          name: r.name,
+          avatar: r.avatar || cur.avatar || '',
+          tinh: r.tinh,
+          updatedAt: now,
         };
       }
       this.evs.push({
         t: 'luuTayCheo',
-        list: rowers.map((r) => ({ id: r.id, name: r.name, tinh: r.tinh, nhip: r.nhip })),
+        list: realRowers.map((r) => ({ id: r.id, name: r.name, avatar: r.avatar, tinh: r.tinh, nhip: r.nhip })),
         mvpId: best?.id ?? '',
       });
     }
@@ -752,9 +1161,14 @@ export class DuaGhe {
           avatar: best.avatar,
           tinh: tenTinh(best.tinh),
           nhip: best.nhip,
-          danhHieu: danhHieu(best.nhip),
-          capTronDoi: capBacTronDoi(this.hoSo[best.id]?.tongNhip ?? best.nhip),
-          top: rowers.slice(0, 3).map((n) => ({ name: n.name, tinh: tenTinh(n.tinh), nhip: n.nhip })),
+          danhHieu: danhHieu(best.nhip, this.liveLang),
+          capTronDoi: capBacTronDoi(this.hoSo[best.id]?.tongNhip ?? best.nhip, this.liveLang),
+          top: realRowers.slice(0, 3).map((n) => ({
+            name: n.name,
+            avatar: n.avatar,
+            tinh: tenTinh(n.tinh),
+            nhip: n.nhip,
+          })),
         }
       : null;
 
@@ -770,16 +1184,32 @@ export class DuaGhe {
     const conLai = CHANG.filter((c) => !nghi(c));
     const pool = conLai.length >= 3 ? conLai : CHANG.filter((c) => c.id !== this.chang.id);
     const ds: { id: string; mo: string; phieu: number }[] = [];
-    const dong = [...this.ghe.values()].filter((g) => g.nguoi > 0 && now - g.hoatDong < GAME.nghiDuaSauMs).sort((a, b) => b.nguoi - a.nguoi);
-    const nhan = ['đông tay chèo nhất', 'đông tay chèo nhì'];
+    const dong = [...this.ghe.values()]
+      .filter((g) => g.nguoi > 0 && now - g.hoatDong < GAME.nghiDuaSauMs)
+      .sort((a, b) => b.nguoi - a.nguoi);
+    const nhan = this.isEn ? ['largest crew', '2nd largest crew'] : ['đông tay chèo nhất', 'đông tay chèo nhì'];
     for (const g of dong) {
       if (ds.length >= 2) break;
       const c = pool.find((x) => x.nha === g.tinh && !ds.some((d) => d.id === x.id));
-      if (c) ds.push({ id: c.id, mo: `sân nhà ${tenTinh(c.nha)} · ${nhan[ds.length]}`, phieu: 0 });
+      if (c) {
+        ds.push({
+          id: c.id,
+          mo: this.isEn
+            ? `Home river of ${tenTinh(c.nha)} · ${nhan[ds.length]}`
+            : `sân nhà ${tenTinh(c.nha)} · ${nhan[ds.length]}`,
+          phieu: 0,
+        });
+      }
     }
     for (const c of tron(pool)) {
       if (ds.length >= 3) break;
-      if (!ds.some((d) => d.id === c.id)) ds.push({ id: c.id, mo: `sân nhà ${tenTinh(c.nha)} · chặng mới`, phieu: 0 });
+      if (!ds.some((d) => d.id === c.id)) {
+        ds.push({
+          id: c.id,
+          mo: this.isEn ? `Home river of ${tenTinh(c.nha)} · new stage` : `sân nhà ${tenTinh(c.nha)} · chặng mới`,
+          phieu: 0,
+        });
+      }
     }
     this.chon = { ds, daBau: new Set() };
     this.evs.push({ t: 'chonSong', ten: ds.map((d) => CHANG_BY_ID.get(d.id)!.goi[0]) });
@@ -803,9 +1233,9 @@ export class DuaGhe {
   }
 
   tatLive(now = Date.now()) {
-    // Nếu đang đua dở có ghe đã chạy thì chốt kết quả vòng hiện tại vào bảng vàng trước khi thu quân
+    this.clearAiRowers();
     this.lamMoiHang(now);
-    if (this.phase === 'dua' && this.xep[0] && this.xep[0].m > 15) {
+    if (this.phase === 'dua' && this.xep[0] && this.xep[0].m > 15 && this.xep[0].hasRealRower) {
       const w = this.xep[0].tinh;
       this.bang[w] = (this.bang[w] ?? 0) + 1;
       this.bangTuan[w] = (this.bangTuan[w] ?? 0) + 1;
@@ -813,20 +1243,22 @@ export class DuaGhe {
     }
     const bangHomNay = this.topBang(this.bang);
     const bangTuan = this.topBang(this.bangTuan);
-    const topTayCheo = [...this.nguoi.values()]
+    const realPeople = [...this.nguoi.values()].filter((n) => !n.isAi && !isAiId(n.id));
+    const topTayCheo = realPeople
       .filter((n) => n.tongNhipBuoi > 0)
       .sort((a, b) => b.tongNhipBuoi - a.tongNhipBuoi)
       .slice(0, 3)
-      .map((n) => ({ name: n.name, tinh: tenTinh(n.tinh), nhip: n.tongNhipBuoi }));
+      .map((n) => ({ name: n.name, avatar: n.avatar, tinh: tenTinh(n.tinh), nhip: n.tongNhipBuoi }));
 
     this.phase = 'nghiLive';
     this.endsAt = Infinity;
     this.suKien = [];
+    this.thuyTrieuDen = 0;
     this.banner = null;
     this.banners = [];
     this.nghiLiveData = {
       vongDaDua: this.vong,
-      tongTayCheo: this.nguoi.size,
+      tongTayCheo: realPeople.length,
       bang: bangHomNay,
       bangTuan,
       topTayCheo,
@@ -838,8 +1270,13 @@ export class DuaGhe {
     this.nguoi.clear();
     this.ghe.clear();
     this.treo.clear();
+    this.shareLuc.clear();
     this.lan.clear();
     this.benCho = [];
+    this.benChoItems = [];
+    this.congDongTim = 0;
+    this.congDongShare = 0;
+    this.thuyTrieuDen = 0;
     this.lienTiep = 0;
     this.thangCuoi = '';
     this.chuyen(now);
@@ -852,9 +1289,50 @@ export class DuaGhe {
     if (this.banners.length > 4) this.banners.shift();
   }
 
-  private ganBenCho(name: string) {
-    const n = rutGon(name, 12);
+  private ganBenCho(nguoi: Nguoi) {
+    const n = rutGon(nguoi.name, 12);
     this.benCho = [n, ...this.benCho.filter((x) => x !== n)].slice(0, 5);
+    const item: BenChoItem = {
+      id: nguoi.id,
+      name: n,
+      avatar: nguoi.avatar || this.hoSo[nguoi.id]?.avatar || '',
+      tinh: tenTinh(nguoi.tinh),
+    };
+    this.benChoItems = [item, ...this.benChoItems.filter((x) => x.id !== nguoi.id)].slice(0, 5);
+  }
+
+  private buildTopTayCheo(): TopTayCheoView[] {
+    const liveReal = [...this.nguoi.values()]
+      .filter((n) => !n.isAi && !isAiId(n.id) && !isSyntheticTestAccount(n.id, n.name) && (n.nhip > 0 || n.tongNhipBuoi > 0))
+      .sort((a, b) => b.nhip - a.nhip || b.tongNhipBuoi - a.tongNhipBuoi);
+
+    if (liveReal.length > 0) {
+      return liveReal.slice(0, 4).map((n) => {
+        const tong = (this.hoSo[n.id]?.tongNhip ?? 0) + n.nhip;
+        return {
+          id: n.id,
+          name: rutGon(n.name, 14),
+          avatar: n.avatar || this.hoSo[n.id]?.avatar || '',
+          tinh: tenTinh(n.tinh),
+          nhip: n.nhip || n.tongNhipBuoi,
+          capTronDoi: capBacTronDoi(tong, this.liveLang),
+        };
+      });
+    }
+
+    // Khi mới mở phòng chưa có ai chèo vòng này: vinh danh Top 4 Thủy Thủ Trọn Đời thật từ lịch sử
+    return Object.entries(this.hoSo)
+      .filter(([id, h]) => h && h.tongNhip > 0 && h.name && !isSyntheticTestAccount(id, h.name))
+      .sort((a, b) => b[1].tongNhip - a[1].tongNhip)
+      .slice(0, 4)
+      .map(([id, h]) => ({
+        id,
+        name: rutGon(h.name || id, 14),
+        avatar: h.avatar || '',
+        tinh: h.tinh ? tenTinh(h.tinh) : '',
+        nhip: h.tongNhip,
+        capTronDoi: capBacTronDoi(h.tongNhip, this.liveLang),
+      }));
   }
 
   private dangDua(now: number) {
@@ -886,9 +1364,11 @@ export class DuaGhe {
     const dau = xep[0];
     const con = this.phase === 'nghiLive' ? 0 : Math.max(0, Math.ceil((this.endsAt - now) / 1000));
     const nghi =
-      this.phase === 'ketQua' ? con + GAME.sacPhongSec + GAME.chonSongSec
-      : this.phase === 'sacPhong' ? con + GAME.chonSongSec
-      : con;
+      this.phase === 'ketQua'
+        ? con + GAME.sacPhongSec + GAME.chonSongSec
+        : this.phase === 'sacPhong'
+          ? con + GAME.chonSongSec
+          : con;
     const nuocRut = this.phase === 'dua' && con <= GAME.nuocRutSec;
     const tocTB = xep.length ? Math.round((xep.reduce((t, g) => t + g.toc, 0) / xep.length) * 10) / 10 : 0;
     const ghe: GheView[] = xep.map((g, i) => {
@@ -907,15 +1387,35 @@ export class DuaGhe {
         tangToc: g.tangTocDen > now,
         sucRong: g.sucRongDen > now,
         sanNha: g.tinh === this.chang.nha,
+        isAiOnly: !g.hasRealRower,
         caChep: ck ? { can: ck.can, co: Math.min(ck.can, ck.co), con: Math.max(0, Math.ceil((ck.den - now) / 1000)) } : null,
       };
     });
     const pills: string[] = [];
+    const thuyTrieu = this.thuyTrieuDen > now;
+    const thuyTrieuCon = thuyTrieu ? Math.max(0, Math.ceil((this.thuyTrieuDen - now) / 1000)) : 0;
+    if (thuyTrieu) {
+      pills.push(
+        this.isEn
+          ? `🌊 TIDAL SURGE ×2 SPEED · ${thuyTrieuCon}s`
+          : `🌊 ĐẠI THỦY TRIỀU ×2 TỐC ĐỘ · còn ${thuyTrieuCon}s`
+      );
+    }
     for (const s of this.suKien) {
       const c = Math.max(0, Math.ceil((s.den - now) / 1000));
-      if (s.loai === 'senNo') pills.push(`MÙA SEN NỞ · ngoài top 3 ×2 · còn ${c}s`);
-      if (s.loai === 'songHep') pills.push(`KHÚC SÔNG HẸP · ghe đầu chậm lại · còn ${c}s`);
-      if (s.loai === 'sucRong') pills.push(`SỨC RỒNG · ${tenTinh(s.tinh)} +20% · còn ${c}s`);
+      if (s.loai === 'senNo') {
+        pills.push(this.isEn ? `LOTUS BLOOM · outside Top 3 ×2 · ${c}s` : `MÙA SEN NỞ · ngoài top 3 ×2 · còn ${c}s`);
+      }
+      if (s.loai === 'songHep') {
+        pills.push(this.isEn ? `NARROW GORGE · leader slowed · ${c}s` : `KHÚC SÔNG HẸP · ghe đầu chậm lại · còn ${c}s`);
+      }
+      if (s.loai === 'sucRong') {
+        pills.push(
+          this.isEn
+            ? `DRAGON MIGHT · ${tenTinh(s.tinh)} +20% · ${c}s`
+            : `SỨC RỒNG · ${tenTinh(s.tinh)} +20% · còn ${c}s`
+        );
+      }
     }
     const thu7 = xep[GAME.soLan];
     const thu6 = xep[GAME.soLan - 1];
@@ -929,7 +1429,7 @@ export class DuaGhe {
       vong: this.vong,
       con: this.phase === 'dua' || this.phase === 'chuyen' ? con : nghi,
       nuocRut,
-      chang: { id: this.chang.id, ten: this.chang.ten, sao: this.chang.sao, nha: tenTinh(this.chang.nha) },
+      chang: { id: this.chang.id, ten: this.tenChang(this.chang), sao: this.chang.sao, nha: tenTinh(this.chang.nha) },
       ghe,
       soDangDua: xep.length,
       dauCach: dau ? Math.round(dau.m - (xep[1]?.m ?? 0)) : 0,
@@ -939,6 +1439,8 @@ export class DuaGhe {
       toast: this.toast ? { id: this.toast.id, text: this.toast.text, tinh: this.toast.tinh, phu: this.toast.phu } : null,
       ticker: this.ticker ? { id: this.ticker.id, text: this.ticker.text } : null,
       benCho: this.benCho,
+      benChoItems: this.benChoItems,
+      topTayCheo: this.buildTopTayCheo(),
       hoChe: this.hoChe.map(({ id, tinh, text }) => ({ id, tinh, text })),
       timNguoi: this.timNguoi.map(({ id, tinh, name }) => ({ id, tinh, name })),
       daiChien,
@@ -947,12 +1449,18 @@ export class DuaGhe {
       sacPhong: this.phase === 'sacPhong' ? this.sacPhong : null,
       chonSong:
         this.phase === 'chonSong' && this.chon
-          ? { ds: this.chon.ds.map((d) => ({ ...d, ten: songTen(d).ten, goi: songTen(d).goi[0] })), con }
+          ? { ds: this.chon.ds.map((d) => ({ ...d, ten: this.tenChang(songTen(d)), goi: songTen(d).goi[0] })), con }
           : null,
       nghiLive: this.phase === 'nghiLive' ? this.nghiLiveData : null,
       quaLon: this.quaLon ? { id: this.quaLon.id, name: this.quaLon.name, gift: this.quaLon.gift, count: this.quaLon.count } : null,
       songHep: this.suKien.some((s) => s.loai === 'songHep'),
       senNo: this.suKien.some((s) => s.loai === 'senNo'),
+      thuyTrieu,
+      thuyTrieuCon,
+      congDongTim: this.congDongTim,
+      congDongTimMucTieu: GAME.thuyTrieuTimTarget,
+      congDongShare: this.congDongShare,
+      congDongShareMucTieu: GAME.chiaSeTarget,
     };
   }
 }

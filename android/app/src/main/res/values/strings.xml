@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Đua Ghe 34 Tỉnh</string>
+    <string name="title_activity_main">Đua Ghe 34 Tỉnh</string>
+    <string name="package_name">com.duongbirken.duaghe34tinh</string>
+    <string name="custom_url_scheme">com.duongbirken.duaghe34tinh</string>
+</resources>

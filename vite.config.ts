@@ -5,9 +5,20 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
-    // lvh.me trỏ về 127.0.0.1; TikTok LIVE Studio không nhận "localhost"
-    allowedHosts: ['lvh.me'],
-    // server ghi data/*.json lúc đang chơi: không được làm trang stage tải lại
-    watch: { ignored: ['**/data/**', '**/settings.json'] },
+    allowedHosts: ['lvh.me', '.lvh.me', 'localhost', '127.0.0.1'],
+    watch: {
+      ignored: [
+        '**/data/**',
+        '**/release/**',
+        '**/Release_Windows/**',
+        '**/dist/**',
+        '**/runtime/**',
+        '**/android/**',
+        '**/settings.json',
+        '**/*.exe',
+        '**/*.apk',
+        '**/*.bat',
+      ],
+    },
   },
 });

@@ -1,14 +1,14 @@
-# 🐉 HỒ SƠ GIỚI THIỆU SẢN PHẨM & CÔNG NGHỆ: LIVE-BOAT RACING TIKTOK (v2.0)
-## Product & Technical Whitepaper — Real-Time 9:16 TikTok LIVE Interactive Dragon Boat Racing (`1080 × 1920`)
+# 🐉 HỒ SƠ GIỚI THIỆU SẢN PHẨM & CÔNG NGHỆ: LIVE-BOAT RACING TIKTOK (v2.1.0)
+## Product & Technical Whitepaper — Real-Time 9:16 TikTok LIVE Interactive Dragon Boat Racing (`1080 × 1920` • Windows `.EXE` & Android `.APK`)
 
 <div align="center">
-  <img src="../docs/media/live_boat_racing_brand_banner.png" alt="LIVE-BOAT RACING TIKTOK v2.0 Brand Banner" width="100%" />
+  <img src="../docs/media/live_boat_racing_brand_banner.png" alt="LIVE-BOAT RACING TIKTOK v2.1.0 Brand Banner" width="100%" />
 </div>
 
 > **Khẩu hiệu (Tagline):** *"34 Tỉnh Thành & Biển Đảo Tổ Quốc Cùng Hạ Thủy — Thả Tim Rẽ Sóng, Bứt Tốc Hóa Rồng Trên 23 Khúc Sông Việt Nam"*  
 > **English Tagline:** *"34 Vietnamese Provinces & Sovereignty Islands — Tap Hearts to Row, Boost Into Golden Dragons Across 23 Iconic Rivers"*  
-> **Nền tảng hỗ trợ (Platforms):** Windows 10/11 (64-bit), macOS, Linux • TikTok LIVE Studio & OBS Studio (`1080 × 1920` Vertical 9:16)  
-> **Tác giả & Website chính thức (Author):** **Duong Birken** — [https://duongbirken.deta.vn](https://duongbirken.deta.vn)  
+> **Nền tảng hỗ trợ (Platforms):** Windows 10/11 (`.EXE` + System Tray Guardian v2 + Hot-Patch OTA), Android 8.0+ (`.APK` độc lập không cần PC), macOS, Linux  
+> **Tác giả & Website chính thức (Author):** **Duong Birken** — [https://duongbirken.deta.vn](https://duongbirken.deta.vn) • [https://www.tik.ap.vn](https://www.tik.ap.vn) (Zalo: **`0931.159.428`**)  
 > **Kho mã nguồn (Repository):** [https://github.com/duongbirken2510/LIVE-BoatRacing-Tiktok](https://github.com/duongbirken2510/LIVE-BoatRacing-Tiktok)
 
 ---
@@ -237,8 +237,9 @@ flowchart TB
 
 | 🇻🇳 Lời nhắn từ Tác giả | 🇬🇧 Note from the Author |
 | :--- | :--- |
-| **LIVE-BOAT RACING TIKTOK (`v2.0`)** là dự án tâm huyết được phát triển và nâng cấp toàn diện bởi **Duong Birken**. Nếu dự án mang lại những buổi phát trực tiếp sôi động cho kênh của bạn, hãy tặng một ngôi sao (**⭐ Star**) trên GitHub hoặc ghé thăm website chính thức để kết nối và giao lưu nhé! | **LIVE-BOAT RACING TIKTOK (`v2.0`)** is engineered with passion by **Duong Birken**. If this project powers engaging livestreams for your channel, please consider giving it a **⭐ Star** on GitHub or visiting the official website to connect and share your feedback! |
+| **LIVE-BOAT RACING TIKTOK (`v2.1.0`)** là dự án tâm huyết được phát triển và nâng cấp toàn diện bởi **Duong Birken** (Phiên bản Cộng Đồng Miễn Phí 100% cho cả Windows `.EXE` và Android `.APK`). Nếu dự án mang lại những buổi phát trực tiếp sôi động cho kênh của bạn, hãy tặng một ngôi sao (**⭐ Star**) trên GitHub hoặc ghé thăm kho game chính thức nhé! | **LIVE-BOAT RACING TIKTOK (`v2.1.0`)** is engineered with passion by **Duong Birken** (100% Free Community Edition across Windows `.EXE` and Android `.APK`). If this project powers engaging livestreams for your channel, please consider giving it a **⭐ Star** on GitHub! |
 
-- **🌐 Website chính thức & Liên hệ tác giả:** [**https://duongbirken.deta.vn**](https://duongbirken.deta.vn)
+- **🎮 Kho Game Tương Tác TikApp Live:** [**https://www.tik.ap.vn/live-boat-racing**](https://www.tik.ap.vn/live-boat-racing)
+- **🌐 Website chính thức & Liên hệ tác giả:** [**https://duongbirken.deta.vn**](https://duongbirken.deta.vn) (Zalo: **`0931.159.428`**)
 - **📦 Kho mã nguồn GitHub:** [**https://github.com/duongbirken2510/LIVE-BoatRacing-Tiktok**](https://github.com/duongbirken2510/LIVE-BoatRacing-Tiktok)
 - **📜 Giấy phép (License):** MIT License (cảm ơn tác giả bản gốc *Ghe Ngo 34 Tỉnh* `aitivjvu-jpg`).

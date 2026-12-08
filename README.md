@@ -2,13 +2,13 @@
 
 <img src="docs/media/live_boat_racing_brand_banner.png" alt="LIVE-BOAT RACING TIKTOK v2.0 Brand Banner" width="100%" />
 
-# 🐉 LIVE-BOAT RACING TIKTOK (`v2.0`)
-### Game Đua Ghe Ngo & Thuyền Rồng 34 Tỉnh Thành Tương Tác Thời Gian Thực Chuẩn Safe-Zone Cho TikTok LIVE (`1080 × 1920`)
-**Real-Time 9:16 Interactive Dragon Boat Racing Game Show for TikTok LIVE Studio & OBS Studio**
+# 🐉 LIVE-BOAT RACING TIKTOK (`v2.1.0`)
+### Game Đua Ghe Ngo & Thuyền Rồng 34 Tỉnh Thành Tương Tác Thời Gian Thực Chuẩn Safe-Zone Cho TikTok LIVE (`1080 × 1920` • Windows `.EXE` & Android `.APK`)
+**Real-Time 9:16 Interactive Dragon Boat Racing Game Show for TikTok LIVE Studio, OBS Studio & Standalone Android Mobile**
 
-[![Version](https://img.shields.io/badge/Version-v2.0.0-f59e0b?style=for-the-badge)](https://github.com/duongbirken2510/LIVE-BoatRacing-Tiktok)
-[![Stage](https://img.shields.io/badge/Stage-9%3A16%20(1080x1920%20Safe--Zone)-14b8a6?style=for-the-badge)](http://lvh.me:3010/?view=stage)
-[![AI Voice](https://img.shields.io/badge/AI%20Voice-25%20VieNeu--TTS%20v3%20Turbo%20%2B%20Edge%20TTS-0ea5e9?style=for-the-badge)](https://github.com/duongbirken2510/LIVE-BoatRacing-Tiktok)
+[![Version](https://img.shields.io/badge/Version-v2.1.0%20(FREE%20100%25)-10b981?style=for-the-badge)](https://github.com/duongbirken2510/LIVE-BoatRacing-Tiktok/releases/tag/v2.1.0)
+[![Platforms](https://img.shields.io/badge/Platforms-Windows%20.EXE%20%2B%20Android%20.APK-f59e0b?style=for-the-badge)](https://www.tik.ap.vn/live-boat-racing)
+[![AI Voice](https://img.shields.io/badge/WebAudio%2024%2F7-VieNeu%20%2B%20Edge%20%2B%20Google%20(VI%2FEN)-0ea5e9?style=for-the-badge)](https://github.com/duongbirken2510/LIVE-BoatRacing-Tiktok)
 [![Author](https://img.shields.io/badge/Designed%20by-Duong%20Birken-e11d48?style=for-the-badge)](https://duongbirken.deta.vn)
 
 [**🇻🇳 Mô Tả Dự Án & Hướng Dẫn Tiếng Việt**](#-tổng-quan-dự-án-tiếng-việt) &nbsp;•&nbsp; [**🇬🇧 English Project Description & Guide**](#-english-project-overview--documentation) &nbsp;•&nbsp; [**📖 Cẩm Nang Hướng Dẫn Sử Dụng A–Z (`USER_GUIDE.md`)**](./docs/USER_GUIDE.md) &nbsp;•&nbsp; [**🏛️ Hồ Sơ Kiến Trúc Kỹ Thuật 10 Chương**](./info/Introduce_LiveBoatRacingTiktok.md)
@@ -19,7 +19,7 @@
 
 # 🇻🇳 TỔNG QUAN DỰ ÁN (TIẾNG VIỆT)
 
-**LIVE-BOAT RACING TIKTOK (`v2.0`)** là hệ thống **Game Show Đua Ghe Ngo & Đua Thuyền Rồng Tương Tác Thời Gian Thực** được thiết kế chuẩn khung dọc **9:16 (`1080 × 1920`)** dành riêng cho **TikTok LIVE Studio** và **OBS Studio**, phát triển và nâng cấp toàn diện bởi [**Duong Birken**](https://duongbirken.deta.vn).
+**LIVE-BOAT RACING TIKTOK (`v2.1.0` — Phiên bản Cộng Đồng Miễn Phí 100%)** là hệ thống **Game Show Đua Ghe Ngo & Đua Thuyền Rồng Tương Tác Thời Gian Thực** chuẩn khung dọc **9:16 (`1080 × 1920`)** vận hành mượt mà trên cả **Máy tính Windows (`.EXE` cho TikTok LIVE Studio / OBS)** lẫn **Điện thoại Android độc lập (`.APK` không cần PC)**, phát triển và nâng cấp toàn diện bởi [**Duong Birken**](https://duongbirken.deta.vn) (Kho game chính thức: [**tik.ap.vn/live-boat-racing**](https://www.tik.ap.vn/live-boat-racing)).
 
 Khán giả xem phiên LIVE trực tiếp tham gia vào đường đua sông nước sôi động chỉ với 3 thao tác tự nhiên:
 1. **🚣 Bước 1 — GÕ TÊN TỈNH (Hạ thủy lên ghe quê hương):** Bình luận tên một trong **34 tỉnh thành mới (sau sắp xếp 2025)**, tên **tỉnh cũ trước sáp nhập** (*Bến Tre, Sóc Trăng, Bình Dương, Quảng Nam, Hải Dương, Kiên Giang...*), hoặc tên **đảo / quần đảo thiêng liêng của Tổ quốc** (*Hoàng Sa, Trường Sa, Phú Quốc, Côn Đảo, Lý Sơn, Cát Bà...*) để lập tức gia nhập đúng chiến thuyền quê nhà.
@@ -32,14 +32,25 @@ Khán giả xem phiên LIVE trực tiếp tham gia vào đường đua sông nư
 
 ---
 
-## 📥 Tải Bộ Cài Đặt Windows 1-Click (`.EXE`) — Không Cần Cài Node.js!
+## 📥 Tải Bộ Cài Đặt Chính Thức `v2.1.0` (Windows `.EXE` 1-Click & Android `.APK` Độc Lập — Miễn Phí 100%!)
 
-Người dùng Windows 10/11 có thể tải trực tiếp **1 file cài đặt `.exe` duy nhất** (đã tích hợp sẵn Node.js Runtime, giao diện cài đặt Tiếng Việt, tự động tạo biểu tượng ngoài màn hình Desktop và chạy ngầm không hiện cửa sổ CMD đen):
+Người dùng có thể tải trực tiếp bản cài đặt đóng gói sẵn (mở khóa 100% tính năng miễn phí trọn đời, không cần cài Node.js):
 
-| Phiên bản tải về | File cài đặt / Thực thi | Đặc điểm nổi bật | Link Tải Trực Tiếp (GitHub Releases & Repo) |
+| Phiên bản tải về | File cài đặt / Thực thi | Đặc điểm nổi bật (`v2.1.0`) | Link Tải Trực Tiếp (GitHub Releases & TikApp) |
 | :--- | :--- | :--- | :--- |
-| **💿 Bộ Cài Đặt Tự Động 1-Click *(Khuyên dùng cho Người dùng cuối)*** | **`LIVE-BoatRacing-Tiktok-v2.0.0-Setup.exe`** | Giao diện cài đặt Tiếng Việt • Tích hợp sẵn `node.exe` • Tự tạo icon Desktop & mở ngay Bảng điều khiển | [**⬇️ Tải `LIVE-BoatRacing-Tiktok-v2.0.0-Setup.exe` (GitHub Release)**](https://github.com/duongbirken2510/LIVE-BoatRacing-Tiktok/releases/download/v2.0.0/LIVE-BoatRacing-Tiktok-v2.0.0-Setup.exe) <br> *(Hoặc tải trong thư mục [`Release_Windows/`](./Release_Windows/LIVE-BoatRacing-Tiktok-v2.0.0-Setup.exe))* |
-| **🚀 File Chạy Trực Tiếp Không Cửa Sổ Đen *(Khi tải mã nguồn)*** | **`LIVE-BoatRacing-Tiktok.exe`** | Nhấp đúp chạy ngầm máy chủ và mở ngay cửa sổ điều khiển App Mode | [**⬇️ Tải `LIVE-BoatRacing-Tiktok.exe`**](./LIVE-BoatRacing-Tiktok.exe) |
+| **💻 Bộ Cài Đặt Windows 10/11 1-Click *(Khuyên dùng cho PC)*** | **`LIVE-BoatRacing-Tiktok-v2.1.0-Setup.exe`** | Tích hợp sẵn `node.exe` • Icon 3D • System Tray Guardian v2 • Cập nhật nóng 1-Click OTA ngay trong app | [**⬇️ Tải `LIVE-BoatRacing-Tiktok-v2.1.0-Setup.exe`**](https://github.com/duongbirken2510/LIVE-BoatRacing-Tiktok/releases/download/v2.1.0/LIVE-BoatRacing-Tiktok-v2.1.0-Setup.exe) |
+| **📱 Ứng Dụng Android Độc Lập *(Phát LIVE không cần PC)*** | **`LIVE-BoatRacing-Tiktok-Android-v2.1.0.apk`** | Tràn viền `9:16` • Tự thu gọn cài đặt sau `1.1s` • Kết nối trực tiếp phòng LIVE & Giọng Bình luận viên AI | [**⬇️ Tải `LIVE-BoatRacing-Tiktok-Android-v2.1.0.apk`**](https://github.com/duongbirken2510/LIVE-BoatRacing-Tiktok/releases/download/v2.1.0/LIVE-BoatRacing-Tiktok-Android-v2.1.0.apk) |
+| **🚀 Trình Chạy Khay Hệ Thống *(Khi tải mã nguồn)*** | **`LIVE-BoatRacing-Tiktok.exe`** | Nhấp đúp chạy ngầm ở System Tray (Port Guard `:3010`) & mở cửa sổ điều khiển App Mode `100vh` | [**⬇️ Tải `LIVE-BoatRacing-Tiktok.exe`**](./LIVE-BoatRacing-Tiktok.exe) |
+
+---
+
+## 🌟 Điểm Mới Đột Phá Trong Phiên Bản `v2.1.0`
+
+- **🔊 Kiến Trúc Âm Thanh WebAudio `AudioBufferSourceNode` 24/7 Bất Tử:** Xóa bỏ hoàn toàn giới hạn tràn `WebMediaPlayer` của Chromium khi treo LIVE nhiều ngày; tích hợp **SSD TTS Disk Cache (`data/tts-disk-cache/`)**, tự vá header WAV 44-byte cho `VieNeu-TTS`, tự dự phòng chéo **`Edge Neural ↔ Google TTS`** và **4-Layer Anti-Cut** (yên lặng 7s cuối & giữ màn hình `450ms` chờ MC đọc dứt câu).
+- **🌊 Thanh Đại Thủy Triều `200 Tim → ×2 Tốc Độ` & `3 Chia Sẻ → Pháo Hoa +15m`:** Hai cơ chế cộng đồng mới kéo lượng tim và lượt chia sẻ phòng LIVE tăng tự nhiên mà vẫn an toàn 100% chính sách.
+- **🏮 Phân Loại Lời Chúc An Toàn 7 Chủ Đề & Đội Ghe Mẫu `[AI]` Nhường Sân `0.0s`:** Nhận diện lời chúc (*thi cử, sức khỏe, gia đình, tài lộc, tình duyên, công việc, bình an*) để MC chúc phúc ấm áp (0% đọc comment thô); đội mẫu `[AI]` tự rút khỏi sông ngay lập tức khi có khán giả thật.
+- **🌐 Song Ngữ `🇻🇳 Tiếng Việt` ↔ `🇬🇧 100% English` 1-Click & `SafeAvatar` Bất Tử:** Đổi toàn bộ giao diện sân khấu, 23 khúc sông và giọng đọc AI sang Tiếng Anh chỉ với 1 nút bấm; hiển thị Avatar thật của khán giả trên Bến Chờ, Chiếu Sắc Phong, Lễ Thu Quân & Bảng Vàng kèm bộ nhớ đệm ổ cứng chống hết hạn chữ ký CDN TikTok.
+- **📱 Bản Android `.APK` Độc Lập & Desktop App Shell `100vh` (`GPU Saver` + OTA 1-Click + Đếm ngược xuống LIVE 12s).**
 
 ---
 
@@ -61,10 +72,10 @@ Người dùng Windows 10/11 có thể tải trực tiếp **1 file cài đặt 
 ### 1. Bàn Điều Khiển Trung Tâm & Xem Trước Sân Khấu 9:16 Thời Gian Thực (`http://localhost:3010`)
 ![Bàn điều khiển trung tâm LIVE-BOAT RACING TIKTOK](docs/screenshots/01-dashboard-control-center.png)
 
-### 2. Sân Khấu Đua Ghe 9:16 (`1080 × 1920`) & Sự Kiện Cá Chép Vượt Vũ Môn (`http://lvh.me:3010/?view=stage`)
-| 🚣 Đường Đua 6 Làn Phân Tầng & Đoàn Đang Đuổi Chuẩn Safe-Zone | 🐟 Sự Kiện Cá Chép Vàng Vượt Vũ Môn & Mùa Sen Nở (`×2`) |
+### 2. Sân Khấu Đua Ghe 9:16 (`1080 × 1920`) Song Ngữ Việt – Anh & Sự Kiện Cá Chép Vượt Vũ Môn
+| 🇻🇳 Đường Đua 6 Làn Phân Tầng, Thủy Triều 200 Tim & `SafeAvatar` | 🇬🇧 Chế Độ 100% English Global Live (`1-Click Switch`) |
 | :---: | :---: |
-| ![Sân khấu đua ghe 9:16](docs/screenshots/02-stage-racing-9x16.png) | ![Sự kiện Cá Chép Vàng & Mùa Sen Nở](docs/screenshots/03-stage-event-ca-chep-vu-mon.png) |
+| ![Sân khấu đua ghe 9:16](docs/screenshots/02-stage-racing-9x16.png) | ![Sân khấu đua ghe 9:16 English](docs/screenshots/08-stage-english-global-9x16.png) |
 
 ### 3. Bảng Kết Quả Vòng + Bảng Vàng Ngày/Tuần & Chiếu Sắc Phong Tay Chèo Xuất Sắc Nhất
 | 🏆 Kết Quả Vòng Đua & Bảng Vàng Tỉnh Hôm Nay / Tuần Này | 📜 Chiếu Sắc Phong Tay Chèo MVP & Cấp Bậc Thủy Thủ Trọn Đời |
@@ -255,8 +266,9 @@ npm run build     # Build production frontend bundle via Vite
 
 | 🇻🇳 Lời nhắn từ Tác giả | 🇬🇧 Note from the Author |
 | :--- | :--- |
-| **LIVE-BOAT RACING TIKTOK (`v2.0`)** được phát triển và nâng cấp bởi **Duong Birken**. Nếu dự án hữu ích cho kênh TikTok LIVE của bạn, hãy tặng một ngôi sao (**⭐ Star**) trên GitHub hoặc ghé thăm website chính thức để kết nối nhé! | **LIVE-BOAT RACING TIKTOK (`v2.0`)** is developed and upgraded by **Duong Birken**. If you find this project helpful for your livestreams, please give it a **⭐ Star** on GitHub or visit the official website to connect! |
+| **LIVE-BOAT RACING TIKTOK (`v2.1.0`)** được phát triển và nâng cấp bởi **Duong Birken**. Nếu dự án hữu ích cho kênh TikTok LIVE của bạn, hãy tặng một ngôi sao (**⭐ Star**) trên GitHub hoặc ghé thăm kho game chính thức nhé! | **LIVE-BOAT RACING TIKTOK (`v2.1.0`)** is developed and upgraded by **Duong Birken**. If you find this project helpful for your livestreams, please give it a **⭐ Star** on GitHub or visit our official game hub! |
 
-- **🌐 Website chính thức / Official Website:** [**https://duongbirken.deta.vn**](https://duongbirken.deta.vn)
+- **🎮 Kho Game Tương Tác TikApp Live:** [**https://www.tik.ap.vn/live-boat-racing**](https://www.tik.ap.vn/live-boat-racing)
+- **🌐 Website chính thức / Official Website:** [**https://duongbirken.deta.vn**](https://duongbirken.deta.vn) (Zalo: **`0931.159.428`**)
 - **📦 GitHub Repository:** [**https://github.com/duongbirken2510/LIVE-BoatRacing-Tiktok**](https://github.com/duongbirken2510/LIVE-BoatRacing-Tiktok)
 - **📄 License:** MIT License.

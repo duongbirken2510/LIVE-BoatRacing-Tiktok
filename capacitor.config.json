@@ -1,0 +1,16 @@
+{
+  "appId": "com.duongbirken.duaghe34tinh",
+  "appName": "Đua Ghe 34 Tỉnh",
+  "webDir": "dist",
+  "backgroundColor": "#071a22",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "disable",
+      "style": "DARK",
+      "hidden": true
+    }
+  }
+}

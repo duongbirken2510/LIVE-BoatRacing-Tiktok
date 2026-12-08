@@ -1,19 +1,22 @@
+import { IS_ANDROID_APP } from '../mobile/nativeBridge';
+import { mobileEmitTest, mobilePushCaiDat, mobileSendControl } from '../mobile/mobileRuntime';
+import type { CaiDat } from './types';
+
 // Trang nào đang mở?
-//   /?view=stage  -> trang đưa vào TikTok LIVE Studio (1080x1920), DUY NHẤT trang này phát tiếng
-//   /             -> trang điều khiển, im lặng, mở bao nhiêu tab cũng được
-const params = new URLSearchParams(window.location.search);
+//   /?view=stage  -> trang đưa vào TikTok LIVE Studio / OBS (1080x1920), DUY NHẤT trang này phát tiếng trên PC
+//   /             -> trang điều khiển PC (hoặc ứng dụng Android APK độc lập)
+const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
 export const IS_STAGE = params.get('view') === 'stage';
-// ?mute=1: xem stage không phát tiếng (để Claude/chủ kênh xem thử mà không ra 2 giọng)
 export const MUTE = params.get('mute') === '1';
-// Mã riêng của trang stage này: server chỉ cho trang stage mở SAU CÙNG phát tiếng
 export const STAGE_ID = IS_STAGE ? Math.random().toString(36).slice(2, 10) : '';
 
-// Kích thước thiết kế của stage. Mọi thứ trên stage vẽ theo khung 1080x1920 rồi tự co giãn.
 export const STAGE_W = 1080;
 export const STAGE_H = 1920;
 
-// Gửi lệnh từ trang điều khiển tới trang stage
 export async function sendControl(action: string, text?: string) {
+  if (IS_ANDROID_APP) {
+    return mobileSendControl(action, text);
+  }
   const r = await fetch('/api/control', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -22,11 +25,26 @@ export async function sendControl(action: string, text?: string) {
   return r.json();
 }
 
-// Giả lập sự kiện để test khi chưa live
 export async function emitTest(type: string, data: Record<string, unknown>) {
+  if (IS_ANDROID_APP) {
+    await mobileEmitTest(type, data);
+    return;
+  }
   await fetch('/api/test/emit', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ type, data }),
   });
+}
+
+export async function pushCaiDat(patch: Partial<CaiDat>) {
+  if (IS_ANDROID_APP) {
+    return mobilePushCaiDat(patch);
+  }
+  const r = await fetch('/api/cai-dat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  return r.json();
 }

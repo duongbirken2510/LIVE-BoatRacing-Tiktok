@@ -2,15 +2,41 @@ import { useEffect, useRef } from 'react';
 import type { LiveHandlers } from './types';
 import { IS_STAGE, STAGE_ID } from './page';
 import { voice } from './voice';
+import { IS_ANDROID_APP } from '../mobile/nativeBridge';
+import { subscribeMobileEvents } from '../mobile/mobileRuntime';
 
 /**
- * Nghe sự kiện live từ server qua SSE. Tự động kết nối lại khi rớt mạng.
+ * Nghe sự kiện LIVE:
+ * - Trên PC: qua SSE `/api/tiktok/events` (tự động kết nối lại khi rớt mạng).
+ * - Trên Android `.APK` (`IS_ANDROID_APP`): qua bus sự kiện nội bộ `subscribeMobileEvents` (0 server trung gian).
  */
 export function useLiveEvents(handlers: LiveHandlers) {
   const ref = useRef(handlers);
   ref.current = handlers;
 
   useEffect(() => {
+    if (IS_ANDROID_APP) {
+      return subscribeMobileEvents({
+        onStatus: (d) => ref.current.onStatus?.(d),
+        onChat: (d) => ref.current.onChat?.(d),
+        onGift: (d) => ref.current.onGift?.(d),
+        onMember: (d) => ref.current.onMember?.(d),
+        onFollow: (d) => ref.current.onFollow?.(d),
+        onShare: (d) => ref.current.onShare?.(d),
+        onLike: (d) => ref.current.onLike?.(d),
+        onViewers: (d) => ref.current.onViewers?.(d),
+        onControl: (d) => ref.current.onControl?.(d),
+        onGameState: (d) => ref.current.onGameState?.(d),
+        onCaiDat: (d) => ref.current.onCaiDat?.(d),
+        onVieneu: (d) => ref.current.onVieneu?.(d),
+        onStages: (c) => ref.current.onStages?.(c),
+        onSpeaker: (info) => {
+          ref.current.onSpeaker?.(info);
+          voice.setSpeaker(true);
+        },
+      });
+    }
+
     let source: EventSource | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let closed = false;
@@ -39,7 +65,9 @@ export function useLiveEvents(handlers: LiveHandlers) {
       on('caiDat', (d) => ref.current.onCaiDat?.(d));
       on('vieneu', (d) => ref.current.onVieneu?.(d));
       on('speaker', (d) => {
-        ref.current.onStages?.(Number(d?.count) || 0);
+        const count = Number(d?.count) || 0;
+        ref.current.onStages?.(count);
+        ref.current.onSpeaker?.({ id: d?.id ?? null, count });
         if (IS_STAGE) voice.setSpeaker(d.id === STAGE_ID);
       });
       source.onerror = () => {

@@ -1,4 +1,6 @@
-// Dữ liệu server.ts gửi xuống qua SSE.
+// Dữ liệu đồng bộ giữa server.ts / mobileRuntime.ts và giao diện React.
+
+export type LiveLang = 'vi' | 'en';
 
 export interface LiveStatus {
   isConnected: boolean;
@@ -8,6 +10,7 @@ export interface LiveStatus {
   viewerCount: number;
   totalLikes: number;
   port?: number;
+  stages?: number;
   error?: string;
 }
 
@@ -20,7 +23,7 @@ export interface VieneuVoice {
 
 export interface VieneuStatus {
   state: 'loading' | 'ready' | 'unavailable';
-  voice: string; // tên giọng VieNeu, hoặc 'edge:M' / 'edge:F' / ''
+  voice: string; // tên giọng VieNeu, hoặc 'edge:M' / 'edge:F' / 'google:vi' / 'edge:en-M' / 'edge:en-F'
   voices: VieneuVoice[];
 }
 
@@ -30,9 +33,34 @@ export interface CaiDat {
   duaSec: number;
   anQua: boolean;
   choDoiGhe: boolean;
+  botSimEnabled: boolean;
+  wishVoiceEnabled: boolean;
+  liveLang: LiveLang;
   musicVol: number; // 0 - 100
   sfxVol: number;   // 0 - 100
   mcVol: number;    // 0 - 100
+}
+
+export interface HoSoTayCheoClient {
+  id: string;
+  name: string;
+  avatar?: string;
+  tinh: string;
+  tongNhip: number;
+  sacPhong: number;
+  updatedAt: number;
+}
+
+export interface AppVersionStatus {
+  appCode: string;
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  downloadUrl?: string;
+  androidUrl?: string;
+  patchUrl?: string;
+  patchSha256?: string;
+  releaseNotes?: string;
 }
 
 export interface ChatEvent {
@@ -65,6 +93,7 @@ export interface UserEvent {
 export interface LikeEvent {
   username: string;
   nickname: string;
+  avatar?: string;
   likeCount: number;
   totalLikes: number;
 }
@@ -88,4 +117,5 @@ export interface LiveHandlers {
   onCaiDat?: (c: CaiDat) => void;
   onVieneu?: (v: VieneuStatus) => void;
   onStages?: (count: number) => void;
+  onSpeaker?: (info: { id: string | null; count: number }) => void;
 }

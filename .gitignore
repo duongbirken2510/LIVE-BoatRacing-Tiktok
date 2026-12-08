@@ -1,5 +1,8 @@
 node_modules/
 dist/
+dist_installer_tmp/
+Release_Windows/
+runtime/
 *.log
 .env*
 !.env.example
@@ -8,3 +11,9 @@ settings.json
 data/
 VieNeu-TTS/
 __pycache__/
+android/.gradle/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/
+android/local.properties
+.cdp_tmp_profile/
