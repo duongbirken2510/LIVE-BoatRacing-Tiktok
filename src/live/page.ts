@@ -3,10 +3,13 @@ import { mobileEmitTest, mobilePushCaiDat, mobileSendControl } from '../mobile/m
 import type { CaiDat } from './types';
 
 // Trang nào đang mở?
-//   /?view=stage  -> trang đưa vào TikTok LIVE Studio / OBS (1080x1920), DUY NHẤT trang này phát tiếng trên PC
-//   /             -> trang điều khiển PC (hoặc ứng dụng Android APK độc lập)
+//   /?view=stage hoặc /stage -> trang đưa vào TikTok LIVE Studio / OBS (1080x1920), DUY NHẤT trang này phát tiếng trên PC
+//   /activate                -> trang kích hoạt Bản Cộng Đồng Miễn Phí Vĩnh Viễn (0đ) qua SĐT Zalo
+//   /                        -> trang điều khiển PC (hoặc ứng dụng Android APK độc lập)
 const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
-export const IS_STAGE = params.get('view') === 'stage';
+const pathname = typeof window !== 'undefined' ? window.location.pathname.replace(/\/+$/, '') : '';
+export const IS_STAGE = params.get('view') === 'stage' || pathname === '/stage';
+export const IS_ACTIVATE = pathname === '/activate';
 export const MUTE = params.get('mute') === '1';
 export const STAGE_ID = IS_STAGE ? Math.random().toString(36).slice(2, 10) : '';
 

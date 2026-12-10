@@ -1,8 +1,8 @@
 {
   "name": "live-boat-racing-tiktok",
   "private": true,
-  "version": "2.1.0",
-  "description": "LIVE-BOAT RACING TIKTOK v2.1 — Game đua ghe 34 tỉnh & biển đảo tương tác thời gian thực chuẩn Safe-Zone cho TikTok LIVE (Windows .EXE & Android .APK, 25 giọng AI VieNeu-TTS, Song ngữ VI/EN)",
+  "version": "2.2.0",
+  "description": "LIVE-BOAT RACING TIKTOK v2.2 — Game đua ghe 34 tỉnh & biển đảo tương tác thời gian thực chuẩn Safe-Zone cho TikTok LIVE (FREE 0đ Cộng Đồng, Windows .EXE + OTA SHA-256 & Android .APK, 25 giọng AI VieNeu-TTS, Song ngữ VI/EN)",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",

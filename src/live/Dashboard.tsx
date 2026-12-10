@@ -6,6 +6,7 @@ import { TINH_BY_ID } from '../game/tinh';
 import { GameControls } from '../game/GameControls';
 import { SafeAvatar } from './SafeAvatar';
 import { emitTest, pushCaiDat, sendControl } from './page';
+import { ZALO_COMMUNITY_GROUP_URL } from './phoneValidator';
 
 type CockpitTab = 'live' | 'audio' | 'hall' | 'sim';
 
@@ -306,7 +307,7 @@ export function Dashboard({
               <div className="flex items-center gap-2">
                 <h1 className="text-base font-extrabold tracking-wide text-amber-300">LIVE-BOAT RACING TIKTOK</h1>
                 <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[11px] font-extrabold text-emerald-300 ring-1 ring-emerald-400/40">
-                  v{verStatus?.currentVersion || '2.1.0'} · FREE 100%
+                  v{verStatus?.currentVersion || '2.2.0'} · FREE 100%
                 </span>
               </div>
               <p className="text-[11px] text-slate-400">
@@ -324,6 +325,17 @@ export function Dashboard({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Nút cố định vào Nhóm Zalo Cộng Đồng Chủ Kênh */}
+            <a
+              href={ZALO_COMMUNITY_GROUP_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-xl bg-sky-500/15 px-3 py-1.5 text-xs font-extrabold text-sky-200 ring-1 ring-sky-400/45 hover:bg-sky-500/25"
+              title="Tham gia Nhóm Zalo Cộng Đồng Chủ Kênh TikTok LIVE"
+            >
+              💬 Nhóm Zalo Chủ Kênh
+            </a>
+
             {/* 1-Click Song Ngữ VI / EN */}
             <button
               onClick={() => void toggleLanguage()}

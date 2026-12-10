@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { IS_STAGE } from './live/page';
+import { IS_ACTIVATE, IS_STAGE } from './live/page';
+import { ActivatePage } from './live/ActivatePage';
 import { StageFrame } from './live/StageFrame';
 import { Dashboard } from './live/Dashboard';
 import { voice } from './live/voice';
@@ -9,7 +10,7 @@ import { GameStage } from './game/GameStage';
 import { IS_ANDROID_APP } from './mobile/nativeBridge';
 import { MobileLiveShell } from './mobile/MobileLiveShell';
 
-export default function App() {
+function MainApp() {
   const game = useGame();
   const [blocked, setBlocked] = useState(false);
   useEffect(() => {
@@ -68,4 +69,11 @@ export default function App() {
       }
     />
   );
+}
+
+export default function App() {
+  if (!IS_ANDROID_APP && IS_ACTIVATE) {
+    return <ActivatePage />;
+  }
+  return <MainApp />;
 }

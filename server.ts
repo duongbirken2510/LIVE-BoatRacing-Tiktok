@@ -31,13 +31,14 @@ import {
 } from './src/live/tiktokUserExtractor.js';
 import { sanitizeViewerNickname } from './src/live/bannedWords.js';
 import { isSyntheticTestAccount } from './src/live/names.js';
+import { createCommunityLicenseManager } from './src/server/communityLicense.js';
 
 dotenv.config();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 export const APP_CODE = 'live-boat-racing';
-export const APP_VERSION = '2.1.0';
+export const APP_VERSION = '2.2.0';
 const BASE_PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3010;
 let actualPort = BASE_PORT;
 
@@ -152,7 +153,42 @@ interface SettingsFile {
 }
 
 const DATA_DIR = path.join(__dirname, 'data');
+fs.mkdirSync(DATA_DIR, { recursive: true });
 const SETTINGS_FILE = path.join(__dirname, 'settings.json');
+
+// ---------- Cổng Kích Hoạt SĐT Zalo Bản Cộng Đồng Vĩnh Viễn (0đ) ----------
+const communityLicense = createCommunityLicenseManager(DATA_DIR);
+
+app.get('/api/community/status', (_req, res) => {
+  res.json(communityLicense.getStatusPayload());
+});
+
+app.post('/api/community/activate', async (req, res) => {
+  try {
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone : '';
+    const tiktok = typeof req.body?.tiktok === 'string' ? req.body.tiktok : '';
+    const result = await communityLicense.activateWithPhone(phone, tiktok);
+    if (!result.ok) {
+      return res.status(400).json(result);
+    }
+    return res.json(result);
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: (err as Error).message || 'Lỗi kích hoạt bản cộng đồng.' });
+  }
+});
+
+// Quy tắc chặn route an toàn tuyệt đối cho sóng LIVE:
+// - CHỈ redirect 302 -> /activate khi truy cập Bàn Điều Khiển Admin (GET /) mà chưa kích hoạt.
+// - TUYỆT ĐỐI KHÔNG chặn /?view=stage, /stage, /activate, /api/*, /assets/*, /huong-dan.
+app.use((req, res, next) => {
+  if (req.method === 'GET' && req.path === '/') {
+    const viewParam = String(req.query.view || '').trim().toLowerCase();
+    if (viewParam !== 'stage' && !communityLicense.isActivated()) {
+      return res.redirect(302, '/activate');
+    }
+  }
+  next();
+});
 let wantUser = '';
 let lastRateControl: { action: string; text: string } | null = null;
 let lastNameControl: { action: string; text: string } | null = null;
@@ -1562,7 +1598,8 @@ app.post('/api/app/self-update', async (_req, res) => {
 
           const copyPatchOver = (srcDir: string, dstDir: string) => {
             for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
-              if (ent.name === 'data' || ent.name === 'settings.json' || ent.name === 'node_modules' || ent.name === 'runtime') {
+              const lowerName = ent.name.toLowerCase();
+              if (lowerName === 'data' || lowerName === 'settings.json' || lowerName === 'node_modules' || lowerName === 'runtime') {
                 continue;
               }
               const s = path.join(srcDir, ent.name);
@@ -1697,7 +1734,10 @@ async function start() {
   console.log(
     `[LIVE-BOAT RACING TIKTOK v${APP_VERSION}] Dashboard: http://localhost:${actualPort}  |  Stage 9:16: http://lvh.me:${actualPort}/?view=stage`
   );
-  if (wantUser) {
+  setTimeout(() => {
+    communityLicense.retryPendingSyncIfNeeded().catch(() => {});
+  }, 2500);
+  if (wantUser && process.env.NO_AUTOCONNECT !== '1') {
     console.log(`[TikTok] Tự kết nối lại @${wantUser} (lần trước đang kết nối)`);
     connectTikTok(wantUser).catch((err) =>
       scheduleReconnect(`Chưa kết nối được (${err instanceof Error ? err.message : err})`)

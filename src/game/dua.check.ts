@@ -11,6 +11,12 @@ import {
   extractTikTokNickname,
   extractTikTokUserId,
 } from '../live/tiktokUserExtractor';
+import {
+  VN_PHONE_FAKE_LIST,
+  normalizeVnPhoneInput,
+  sanitizeTiktokHandle,
+  validateVnZaloPhone,
+} from '../live/phoneValidator';
 
 let loi = 0;
 const ok = (dk: boolean, mo: string) => {
@@ -271,5 +277,17 @@ ok(
   'Giải mã nhị phân WebcastChatMessage Protobuf tách đúng 4 khán giả thật trên 4 ghe tỉnh riêng biệt (0% gộp nhầm "guest")'
 );
 
-console.log(loi ? `\n${loi} lỗi` : '\n✅ Tất cả bài kiểm thử v2.1.0 đều ĐẠT 100%!');
+// ---------- 8. Kiểm thử v2.2: Cổng Kích Hoạt SĐT Zalo Miễn Phí Vĩnh Viễn (FREE_0D) ----------
+ok(validateVnZaloPhone('0908123456').valid && validateVnZaloPhone('0908123456').cleanPhone === '0908123456', 'Chấp nhận SĐT Zalo VN hợp lệ đầu 09');
+ok(validateVnZaloPhone('+84 384-567-891').valid && normalizeVnPhoneInput('+84 384-567-891') === '0384567891', 'Chuẩn hóa đầu +84 sang 0x hợp lệ');
+ok(!validateVnZaloPhone('0999999999').valid && !validateVnZaloPhone('0388888888').valid, 'Chặn SĐT lặp 7 số cuối (0999999999, 0388888888)');
+ok(!validateVnZaloPhone('0123456789').valid && !validateVnZaloPhone('0912345').valid, 'Chặn SĐT sai đầu mạng hoặc không đủ 10 số');
+ok(
+  VN_PHONE_FAKE_LIST.size === 10 &&
+    Array.from(VN_PHONE_FAKE_LIST).every((fake) => !validateVnZaloPhone(fake).valid),
+  'Chặn đủ 10 số sảnh ảo (0912345678, 0987654321, ...)'
+);
+ok(sanitizeTiktokHandle('@@duong.birken ') === 'duong.birken', 'Chuẩn hóa @username TikTok an toàn');
+
+console.log(loi ? `\n${loi} lỗi` : '\n✅ Tất cả bài kiểm thử v2.2.0 đều ĐẠT 100%!');
 process.exit(loi ? 1 : 0);

@@ -18,7 +18,7 @@ import { generate3dAppIcons } from './generate-3d-icon.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
-const APP_VERSION = pkg.version || '2.1.0';
+const APP_VERSION = pkg.version || '2.2.0';
 
 const BUILD_TMP = path.join(ROOT_DIR, 'dist_installer_tmp');
 const STAGE_DIR = path.join(BUILD_TMP, 'LIVE-BoatRacing-Tiktok');

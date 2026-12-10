@@ -7,6 +7,11 @@ import { pushCaiDat, sendControl } from '../live/page';
 import { StageFrame } from '../live/StageFrame';
 import { connectMobileTikTokRoom, disconnectMobileTikTokRoom } from './mobileRuntime';
 import { DuagheNative, IS_CAPACITOR_ANDROID, readPersistentJson, writePersistentJson } from './nativeBridge';
+import {
+  AndroidCommunityGate,
+  readAndroidCommunityLicense,
+  retryAndroidCommunitySyncIfNeeded,
+} from './AndroidCommunityGate';
 
 const PREF_LAST_USER = 'duaghe_mobile_last_user_v2';
 type OffLiveGateStep = 'hidden' | 'confirm_off_live' | 'guide';
@@ -17,6 +22,8 @@ export function MobileLiveShell({ game }: { game: GameState }) {
   const dangNghiLive = view?.phase === 'nghiLive';
 
   const [hudOpen, setHudOpen] = useState(true);
+  const [communityChecked, setCommunityChecked] = useState(false);
+  const [communityActivated, setCommunityActivated] = useState(false);
   const [username, setUsername] = useState('');
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState('');
@@ -41,7 +48,18 @@ export function MobileLiveShell({ game }: { game: GameState }) {
     void readPersistentJson<string>(PREF_LAST_USER, '').then((u) => {
       if (u) setUsername(u);
     });
+    let syncTimer: ReturnType<typeof setTimeout> | null = null;
+    void readAndroidCommunityLicense().then((lic) => {
+      setCommunityActivated(Boolean(lic?.activated));
+      setCommunityChecked(true);
+      if (lic?.activated && !lic.synced) {
+        syncTimer = setTimeout(() => {
+          void retryAndroidCommunitySyncIfNeeded();
+        }, 2500);
+      }
+    });
     return () => {
+      if (syncTimer) clearTimeout(syncTimer);
       if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
@@ -151,6 +169,25 @@ export function MobileLiveShell({ game }: { game: GameState }) {
       holdTimerRef.current = null;
     }
   };
+
+  if (!communityChecked) {
+    return (
+      <div className="fixed inset-0 flex h-[100dvh] w-screen items-center justify-center bg-[#07151c] text-sm font-bold text-slate-300">
+        ⏳ Đang kiểm tra bản quyền cộng đồng...
+      </div>
+    );
+  }
+
+  if (!communityActivated && !status?.isConnected) {
+    return (
+      <AndroidCommunityGate
+        onEnterStage={(lic) => {
+          setCommunityActivated(true);
+          if (lic.tiktok && !username) setUsername(lic.tiktok);
+        }}
+      />
+    );
+  }
 
   return (
     <div
